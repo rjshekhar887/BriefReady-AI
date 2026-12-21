@@ -1,0 +1,283 @@
+{
+  "brief": {
+    "title": "Project Brief",
+    "sections": [
+      {
+        "key": "objective",
+        "label": "Project Objective",
+        "items": []
+      },
+      {
+        "key": "scope",
+        "label": "Project Scope",
+        "items": [
+          {
+            "text": "Build an e-commerce website",
+            "requirement_ids": [
+              "REQ-001"
+            ]
+          }
+        ]
+      },
+      {
+        "key": "features",
+        "label": "Features",
+        "items": [
+          {
+            "text": "Implement a payment system",
+            "requirement_ids": [
+              "REQ-002"
+            ]
+          },
+          {
+            "text": "Implement an admin dashboard",
+            "requirement_ids": [
+              "REQ-003"
+            ]
+          }
+        ]
+      },
+      {
+        "key": "design",
+        "label": "Design",
+        "items": []
+      },
+      {
+        "key": "technical",
+        "label": "Technical Requirements",
+        "items": []
+      },
+      {
+        "key": "content",
+        "label": "Content",
+        "items": []
+      },
+      {
+        "key": "responsibilities",
+        "label": "Responsibilities",
+        "items": []
+      },
+      {
+        "key": "constraints",
+        "label": "Constraints",
+        "items": []
+      },
+      {
+        "key": "exclusions",
+        "label": "Exclusions",
+        "items": []
+      },
+      {
+        "key": "timeline",
+        "label": "Timeline",
+        "items": []
+      },
+      {
+        "key": "budget",
+        "label": "Budget",
+        "items": []
+      },
+      {
+        "key": "deployment",
+        "label": "Deployment",
+        "items": []
+      },
+      {
+        "key": "acceptance",
+        "label": "Acceptance Criteria",
+        "items": []
+      },
+      {
+        "key": "other",
+        "label": "Other",
+        "items": []
+      }
+    ]
+  },
+  "deliverables": [
+    {
+      "id": "DEL-001",
+      "text": "Build an e-commerce website",
+      "requirement_ids": [
+        "REQ-001"
+      ]
+    },
+    {
+      "id": "DEL-002",
+      "text": "Implement a payment system",
+      "requirement_ids": [
+        "REQ-002"
+      ]
+    },
+    {
+      "id": "DEL-003",
+      "text": "Implement an admin dashboard",
+      "requirement_ids": [
+        "REQ-003"
+      ]
+    }
+  ],
+  "questions": [
+    {
+      "id": "Q-001",
+      "text": "What visual style or reference should the website follow?",
+      "priority": "medium",
+      "requirement_ids": [
+        "REQ-004"
+      ]
+    },
+    {
+      "id": "Q-002",
+      "text": "What is the exact delivery deadline?",
+      "priority": "high",
+      "requirement_ids": [
+        "REQ-005"
+      ]
+    },
+    {
+      "id": "Q-003",
+      "text": "What is the project budget?",
+      "priority": "high",
+      "requirement_ids": [
+        "REQ-006"
+      ]
+    },
+    {
+      "id": "Q-004",
+      "text": "Which pages are required?",
+      "priority": "high",
+      "requirement_ids": [
+        "REQ-007"
+      ]
+    },
+    {
+      "id": "Q-005",
+      "text": "Which payment gateway should be used?",
+      "priority": "high",
+      "requirement_ids": [
+        "REQ-008"
+      ]
+    },
+    {
+      "id": "Q-006",
+      "text": "What should the admin dashboard support?",
+      "priority": "high",
+      "requirement_ids": [
+        "REQ-009"
+      ]
+    },
+    {
+      "id": "Q-007",
+      "text": "Who is responsible for supplying content?",
+      "priority": "medium",
+      "requirement_ids": [
+        "REQ-010"
+      ]
+    },
+    {
+      "id": "Q-008",
+      "text": "What acceptance criteria will define completion?",
+      "priority": "high",
+      "requirement_ids": [
+        "REQ-011"
+      ]
+    }
+  ],
+  "original_request": "Build a modern e-commerce website with a payment system and admin dashboard. Complete it ASAP.",
+  "requirements": {
+    "confirmed": [
+      {
+        "id": "REQ-001",
+        "category": "scope",
+        "kind": "deliverable",
+        "text": "Build an e-commerce website",
+        "evidence": "e-commerce website",
+        "reason": "Explicitly requested."
+      },
+      {
+        "id": "REQ-002",
+        "category": "functionality",
+        "kind": "deliverable",
+        "text": "Implement a payment system",
+        "evidence": "payment system",
+        "reason": "Explicitly requested."
+      },
+      {
+        "id": "REQ-003",
+        "category": "functionality",
+        "kind": "deliverable",
+        "text": "Implement an admin dashboard",
+        "evidence": "admin dashboard",
+        "reason": "Explicitly requested."
+      }
+    ],
+    "unclear": [
+      {
+        "id": "REQ-004",
+        "category": "design",
+        "kind": "decision",
+        "text": "Define the modern visual style",
+        "evidence": "modern",
+        "reason": "The style is subjective and unspecified."
+      },
+      {
+        "id": "REQ-005",
+        "category": "timeline",
+        "kind": "decision",
+        "text": "Specify an exact delivery deadline",
+        "evidence": "ASAP",
+        "reason": "No concrete deadline is stated."
+      }
+    ],
+    "missing": [
+      {
+        "id": "REQ-006",
+        "category": "budget",
+        "kind": "decision",
+        "text": "Confirm project budget",
+        "evidence": null,
+        "reason": "The request does not specify this decision."
+      },
+      {
+        "id": "REQ-007",
+        "category": "scope",
+        "kind": "decision",
+        "text": "Confirm required pages",
+        "evidence": null,
+        "reason": "The request does not specify this decision."
+      },
+      {
+        "id": "REQ-008",
+        "category": "technical",
+        "kind": "decision",
+        "text": "Select payment gateway",
+        "evidence": null,
+        "reason": "The request does not specify this decision."
+      },
+      {
+        "id": "REQ-009",
+        "category": "functionality",
+        "kind": "decision",
+        "text": "Define dashboard functionality",
+        "evidence": null,
+        "reason": "The request does not specify this decision."
+      },
+      {
+        "id": "REQ-010",
+        "category": "responsibility",
+        "kind": "decision",
+        "text": "Confirm content responsibility",
+        "evidence": null,
+        "reason": "The request does not specify this decision."
+      },
+      {
+        "id": "REQ-011",
+        "category": "acceptance",
+        "kind": "decision",
+        "text": "Define acceptance criteria",
+        "evidence": null,
+        "reason": "The request does not specify this decision."
+      }
+    ]
+  }
+}

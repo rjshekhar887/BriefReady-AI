@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": "INVALID_INPUT",
+    "message": "Enter a nonblank project request of at most 10000 characters.",
+    "retryable": false
+  }
+}

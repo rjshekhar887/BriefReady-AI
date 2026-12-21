@@ -1,0 +1,38 @@
+"""Backend-only environment configuration."""
+from functools import lru_cache
+from pathlib import Path
+from pydantic import Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ROOT = Path(__file__).resolve().parents[3]
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=ROOT / ".env", env_file_encoding="utf-8", extra="ignore", hide_input_in_errors=True)
+    llm_base_url: str = ""
+    llm_api_key: SecretStr = SecretStr("")
+    llm_model: str = ""
+    llm_timeout_seconds: float = Field(default=30, gt=0, le=300)
+    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+
+    @field_validator("llm_base_url")
+    @classmethod
+    def normalize_url(cls, value: str) -> str:
+        from urllib.parse import urlsplit
+        value = value.strip().rstrip("/")
+        if value:
+            parsed = urlsplit(value)
+            if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
+                raise ValueError("LLM_BASE_URL must be an HTTP(S) API root without credentials, query or fragment")
+        return value
+
+    @property
+    def provider_configured(self) -> bool:
+        return bool(self.llm_base_url and self.llm_api_key.get_secret_value().strip() and self.llm_model.strip())
+
+    @property
+    def allowed_origins(self) -> list[str]:
+        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
