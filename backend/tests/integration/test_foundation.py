@@ -108,6 +108,10 @@ def test_configured_foundation_never_mocks(monkeypatch):
     monkeypatch.setenv("LLM_BASE_URL", "https://example.invalid/v1/")
     monkeypatch.setenv("LLM_API_KEY", "test-only")
     monkeypatch.setenv("LLM_MODEL", "test-only")
+    def absent(name):
+        raise ModuleNotFoundError(name=name)
+
+    monkeypatch.setattr("app.orchestrator.pipeline.import_module", absent)
     assert get_settings().provider_configured
     assert get_settings().llm_base_url == "https://example.invalid/v1"
     client = TestClient(create_app())
