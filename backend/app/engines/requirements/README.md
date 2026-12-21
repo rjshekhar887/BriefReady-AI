@@ -1,0 +1,24 @@
+# Requirement Extraction Engine
+
+## Architecture
+
+The public `analyze_requirements(request_text)` interface validates the request, loads shared backend settings, calls an OpenAI-compatible provider, strictly parses the provider JSON, verifies exact evidence, normalizes IDs, removes duplicate items, and returns the canonical `AnalysisResult`.
+
+## Provider configuration
+
+Configure these backend environment variables:
+
+- `LLM_BASE_URL`: API root, including `/v1` when required
+- `LLM_API_KEY`: bearer credential kept only on the backend
+- `LLM_MODEL`: provider model name
+- `LLM_TIMEOUT_SECONDS`: timeout in seconds, default `30`
+
+The provider uses `/chat/completions`, bearer authorization, a JSON-object response format, and HTTPX timeouts. Transient provider failures and provider timeouts receive at most one bounded retry attempt. Malformed or contract-invalid output receives at most one repair attempt. The complete analysis makes at most two provider calls.
+
+## Evidence and classification
+
+Confirmed and unclear items require exact, nonblank substrings of the original request. Missing items require null evidence. Evidence is checked for exact source matching, number preservation, exclusion negation, and conservative text/evidence overlap. Unsupported evidence or malformed provider output causes an explicit `INVALID_MODEL_OUTPUT` result after the bounded repair attempt.
+
+Semantic correctness is not fully measurable deterministically. The prompt requires conservative extraction, and the implementation deliberately keeps vague, conditional, contradictory, and absent decisions unresolved rather than inventing facts.
+
+The labelled fixture tests cover vague requests, e-commerce requests, exclusions, contradictory page counts, complete requests, duplicates, exact evidence, malformed output, missing evidence, repair limits, and provider failures.
