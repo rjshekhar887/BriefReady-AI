@@ -44,20 +44,34 @@ preserved. Checklist IDs are assigned in stable input order as `DEL-001`, etc.
 ## Clarification questions
 
 Questions are generated only for unresolved requirements, using deterministic
-templates for common categories and recognizable issues (such as ASAP,
-missing budget, page counts, payment gateway, dashboard capabilities, content
+templates for common categories and recognizable decisions (such as ASAP,
+missing budget, page names versus page counts, payment gateway, dashboard
+capabilities, milestones, payment schedules, account ownership, content
 ownership, and acceptance criteria). Other cases use category-specific
-templates. Conflicting requirements remain questions and are never suppressed
-by an apparently confirmed value. Equivalent questions are deduplicated and
-retain all unresolved source IDs. A question is omitted when its recognized
-topic is already represented by a confirmed requirement.
+templates.
+
+Suppression compares a narrow decision dimension and requires a concrete
+confirmed answer for that dimension. A page count does not resolve page names;
+payment processing does not select a gateway; a deadline does not define
+milestones; a budget does not define a payment schedule; and a deployment
+platform does not establish account ownership. Confirmed data suppresses a
+question only when it actually answers that decision. When equivalence is
+uncertain, the question is retained. Explicit exclusions suppress questions
+about the excluded feature. Contradictions remain questions even when another
+requirement mentions the same topic.
+
+Equivalent unresolved decisions are deduplicated by both decision dimension
+and normalized question text, preserving all distinct unresolved source IDs.
+Distinct decisions are not merged merely because they share a category or
+keywords.
 
 ## Priority rubric
 
 Priority is a decision-support ordering, not a probability or confidence score.
 
 * **High:** contradictory statements; scope/objective; core functionality;
-  deadlines, budget, acceptance; deployment; or blocking technical choices.
+  deadlines, budget, acceptance; deployment/account ownership; or blocking
+  technical choices.
 * **Medium:** design/content, ordinary implementation details, constraints,
   nonessential ownership decisions, and other material clarifications.
 * **Low:** explicit optional, minor, nonessential, or nice-to-have preferences,

@@ -120,7 +120,7 @@ def test_unresolved_requirements_create_contextual_questions_and_stay_out_of_bri
         "What is the project budget?",
         "Which pages are required?",
         "Which payment gateway should be used?",
-        "What should the admin dashboard support?",
+        "What should administrators be able to do in the admin dashboard?",
         "What acceptance criteria will define completion?",
         "What visual style or reference should the website follow?",
         "Who is responsible for supplying content?",

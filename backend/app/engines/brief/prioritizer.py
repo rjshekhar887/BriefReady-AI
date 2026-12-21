@@ -48,6 +48,13 @@ def priority_for(requirement: Requirement) -> str:
         return "high"
 
     if requirement.category == "responsibility":
+        if re.search(
+            r"\b(account|hosting)\b.{0,40}\b(owner(?:ship)?|own|provide|manage|maintain)\b"
+            r"|\b(owner(?:ship)?|own|provide|manage|maintain)\b.{0,40}\b(account|hosting)\b",
+            text,
+            re.I,
+        ):
+            return "high"
         if re.search(r"\b(essential|owner(?:ship)?|critical|blocking)\b", text, re.I):
             return "high"
         return "medium"
