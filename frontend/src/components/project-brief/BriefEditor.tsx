@@ -10,12 +10,14 @@ interface BriefEditorProps {
   draft: ProjectDraft;
   onChange: (draft: ProjectDraft) => void;
   onReset: () => void;
+  disabled?: boolean;
 }
 
 export function BriefEditor({
   draft,
   onChange,
   onReset,
+  disabled = false,
 }: BriefEditorProps) {
   const [resetOpen, setResetOpen] = useState(false);
 
@@ -88,6 +90,7 @@ export function BriefEditor({
           <button
             type="button"
             onClick={() => setResetOpen(true)}
+            disabled={disabled}
             className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
           >
             <RotateCcw className="h-4 w-4" aria-hidden="true" />
@@ -104,6 +107,7 @@ export function BriefEditor({
         <input
           id="brief-title"
           value={draft.title}
+          disabled={disabled}
           onChange={(event) =>
             onChange({
               ...draft,
@@ -131,6 +135,7 @@ export function BriefEditor({
               <button
                 type="button"
                 onClick={() => addItem(sectionIndex)}
+                disabled={disabled}
                 className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
               >
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
@@ -148,6 +153,7 @@ export function BriefEditor({
                   <div key={`${section.key}-${itemIndex}`} className="rounded-lg bg-slate-50 p-3">
                     <textarea
                       value={item.text}
+                      disabled={disabled}
                       onChange={(event) =>
                         updateItem(sectionIndex, itemIndex, event.target.value)
                       }
@@ -166,6 +172,7 @@ export function BriefEditor({
                       <button
                         type="button"
                         onClick={() => removeItem(sectionIndex, itemIndex)}
+                        disabled={disabled}
                         className="rounded-md p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
                         aria-label={`Remove ${section.label} item ${itemIndex + 1}`}
                       >

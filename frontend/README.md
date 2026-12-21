@@ -21,9 +21,14 @@ Copy `.env.example` to `.env.local` and set the backend origin:
 
 ```bash
 VITE_API_BASE_URL=http://localhost:8000
+VITE_API_TIMEOUT_MS=45000
 ```
 
 The value is the backend origin only. Do not append `/api/v1`.
+
+`VITE_API_TIMEOUT_MS` is optional and defaults to 45 seconds. The 45-second
+frontend allowance leaves network overhead beyond the backend's 30-second
+processing deadline, so canonical backend timeout responses can reach the UI.
 
 The frontend never receives provider credentials. The backend must allow the
 frontend origin through its CORS configuration.

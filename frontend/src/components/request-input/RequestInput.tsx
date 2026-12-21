@@ -1,4 +1,5 @@
 import { ArrowRight, Eraser, Sparkles } from "lucide-react";
+import { getUnicodeLength } from "../../utils/text";
 
 const EXAMPLES = [
   {
@@ -77,7 +78,6 @@ export function RequestInput({
           id="request-text"
           value={value}
           onChange={(event) => onChange(event.target.value)}
-          maxLength={10_000}
           rows={8}
           placeholder="Example: Build a modern e-commerce website with a payment system and admin dashboard. Complete it ASAP."
           aria-invalid={Boolean(error)}
@@ -89,7 +89,7 @@ export function RequestInput({
             Up to 10,000 characters. The original text is preserved.
           </span>
           <span id="request-count" className="font-medium text-slate-500">
-            {value.length.toLocaleString()} / 10,000
+            {getUnicodeLength(value).toLocaleString()} / 10,000
           </span>
         </div>
         {error && (

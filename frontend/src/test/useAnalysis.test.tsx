@@ -33,7 +33,7 @@ describe("useAnalysis", () => {
     });
     const secondFixture = {
       ...fixture,
-      original_request: "second request",
+      original_request: "second",
       requirements: {
         confirmed: [],
         unclear: [],
@@ -62,7 +62,7 @@ describe("useAnalysis", () => {
 
     await user.click(screen.getByRole("button", { name: "First request" }));
     await user.click(screen.getByRole("button", { name: "Second request" }));
-    expect(await screen.findByText("second request")).toBeInTheDocument();
+    expect(await screen.findByText("second")).toBeInTheDocument();
 
     resolveFirst({
       ok: true,
@@ -70,7 +70,7 @@ describe("useAnalysis", () => {
       json: async () => fixture,
     });
     await waitFor(() =>
-      expect(screen.getByText("second request")).toBeInTheDocument(),
+      expect(screen.getByText("second")).toBeInTheDocument(),
     );
   });
 });

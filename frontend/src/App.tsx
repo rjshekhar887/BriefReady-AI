@@ -23,6 +23,7 @@ import {
   type ProjectDraft,
 } from "./types/draft";
 import { formatCompleteOutput } from "./utils/formatters";
+import { getUnicodeLength } from "./utils/text";
 
 type TabKey = "analysis" | "brief" | "deliverables" | "questions";
 
@@ -45,7 +46,7 @@ export default function App() {
   const [draft, setDraft] = useState<ProjectDraft | null>(null);
   const [activeTab, setActiveTab] = useState<TabKey>("analysis");
   const [confirmAction, setConfirmAction] = useState<
-    "analyze" | "clear" | null
+    "analyze" | "retry" | "clear" | null
   >(null);
   const analysis = useAnalysis();
 
@@ -56,7 +57,14 @@ export default function App() {
     setActiveTab("analysis");
   }, [analysis.result]);
 
-  const draftDirty = draft ? isProjectDraftDirty(draft) : false;
+  const baselineDraft = useMemo(
+    () => (generatedResult ? createProjectDraft(generatedResult) : null),
+    [generatedResult],
+  );
+  const draftDirty =
+    draft && baselineDraft
+      ? isProjectDraftDirty(draft, baselineDraft)
+      : false;
   const stale =
     Boolean(generatedResult) && input !== analysis.analyzedRequest;
 
@@ -74,7 +82,7 @@ export default function App() {
       setInputError("Enter a nonblank project request.");
       return;
     }
-    if (input.length > 10_000) {
+    if (getUnicodeLength(input) > 10_000) {
       setInputError("The request must be at most 10,000 characters.");
       return;
     }
@@ -87,11 +95,22 @@ export default function App() {
     void analysis.analyze(input);
   };
 
+  const runRetry = () => {
+    if (draftDirty) {
+      setConfirmAction("retry");
+      return;
+    }
+    analysis.retry();
+  };
+
   const confirmPendingAction = () => {
     if (confirmAction === "analyze") {
       setConfirmAction(null);
       setInputError(null);
       void analysis.analyze(input);
+    } else if (confirmAction === "retry") {
+      setConfirmAction(null);
+      analysis.retry();
     } else if (confirmAction === "clear") {
       setInput("");
       setInputError(null);
@@ -190,7 +209,7 @@ export default function App() {
             {analysis.error.retryable && (
               <button
                 type="button"
-                onClick={analysis.retry}
+                onClick={runRetry}
                 className="rounded-md bg-white px-3 py-1.5 text-xs font-bold text-red-800 shadow-sm hover:bg-red-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
               >
                 Retry
@@ -250,6 +269,7 @@ export default function App() {
                   draft={draft}
                   onChange={setDraft}
                   onReset={resetBrief}
+                  disabled={analysis.status === "loading"}
                 />
               )}
               {activeTab === "deliverables" && (
@@ -257,6 +277,7 @@ export default function App() {
                   draft={draft}
                   onChange={setDraft}
                   onReset={resetDeliverables}
+                  disabled={analysis.status === "loading"}
                 />
               )}
               {activeTab === "questions" && (
@@ -264,6 +285,7 @@ export default function App() {
                   draft={draft}
                   onChange={setDraft}
                   onReset={resetQuestions}
+                  disabled={analysis.status === "loading"}
                 />
               )}
             </div>
@@ -276,15 +298,23 @@ export default function App() {
         title={
           confirmAction === "clear"
             ? "Clear the request?"
+            : confirmAction === "retry"
+              ? "Retry the analysis?"
             : "Analyze a new request?"
         }
         description={
           confirmAction === "clear"
             ? "Your current request text will be removed."
-            : "Your user edits will be replaced by the new generated draft."
+            : confirmAction === "retry"
+              ? "Your current unsaved draft edits and deletions will be replaced only after the retry succeeds."
+            : "Your current unsaved draft edits and deletions will be replaced only after the new analysis succeeds."
         }
         confirmLabel={
-          confirmAction === "clear" ? "Clear request" : "Analyze new request"
+          confirmAction === "clear"
+            ? "Clear request"
+            : confirmAction === "retry"
+              ? "Retry analysis"
+              : "Analyze new request"
         }
         onConfirm={confirmPendingAction}
         onCancel={() => setConfirmAction(null)}

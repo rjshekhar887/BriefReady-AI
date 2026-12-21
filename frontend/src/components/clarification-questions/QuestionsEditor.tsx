@@ -9,6 +9,7 @@ interface QuestionsEditorProps {
   draft: ProjectDraft;
   onChange: (draft: ProjectDraft) => void;
   onReset: () => void;
+  disabled?: boolean;
 }
 
 const priorityLabel = {
@@ -21,13 +22,19 @@ export function QuestionsEditor({
   draft,
   onChange,
   onReset,
+  disabled = false,
 }: QuestionsEditorProps) {
   const [resetOpen, setResetOpen] = useState(false);
   const priorities = ["high", "medium", "low"] as const;
 
-  const updateQuestion = (index: number, text: string) => {
+  const updateQuestion = (
+    index: number,
+    changes: Partial<Pick<ProjectDraft["questions"][number], "text" | "priority">>,
+  ) => {
     const questions = draft.questions.map((question, itemIndex) =>
-      itemIndex === index ? { ...question, text, edited: true } : question,
+      itemIndex === index
+        ? { ...question, ...changes, edited: true }
+        : question,
     );
     onChange({ ...draft, questions });
   };
@@ -47,6 +54,7 @@ export function QuestionsEditor({
           <button
             type="button"
             onClick={() => setResetOpen(true)}
+            disabled={disabled}
             className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
           >
             <RotateCcw className="h-4 w-4" aria-hidden="true" />
@@ -98,8 +106,9 @@ export function QuestionsEditor({
                         </div>
                         <textarea
                           value={question.text}
+                          disabled={disabled}
                           onChange={(event) =>
-                            updateQuestion(index, event.target.value)
+                            updateQuestion(index, { text: event.target.value })
                           }
                           rows={2}
                           aria-label={`Question ${question.id}`}
@@ -116,6 +125,27 @@ export function QuestionsEditor({
                           <p className="text-xs text-slate-500">
                             References: {question.requirement_ids.join(", ")}
                           </p>
+                          <label className="text-xs font-medium text-slate-600">
+                            Priority{" "}
+                            <select
+                              value={question.priority}
+                              disabled={disabled}
+                              onChange={(event) =>
+                                updateQuestion(index, {
+                                  priority: event.target.value as
+                                    | "high"
+                                    | "medium"
+                                    | "low",
+                                })
+                              }
+                              aria-label={`Priority for ${question.id}`}
+                              className="ml-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs text-slate-800 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
+                            >
+                              <option value="high">High</option>
+                              <option value="medium">Medium</option>
+                              <option value="low">Low</option>
+                            </select>
+                          </label>
                         </div>
                       </article>
                     );

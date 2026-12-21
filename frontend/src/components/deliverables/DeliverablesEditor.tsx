@@ -10,12 +10,14 @@ interface DeliverablesEditorProps {
   draft: ProjectDraft;
   onChange: (draft: ProjectDraft) => void;
   onReset: () => void;
+  disabled?: boolean;
 }
 
 export function DeliverablesEditor({
   draft,
   onChange,
   onReset,
+  disabled = false,
 }: DeliverablesEditorProps) {
   const [resetOpen, setResetOpen] = useState(false);
   const completeCount = draft.deliverables.filter((item) => item.completed).length;
@@ -59,6 +61,7 @@ export function DeliverablesEditor({
           <button
             type="button"
             onClick={() => setResetOpen(true)}
+            disabled={disabled}
             className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
           >
             <RotateCcw className="h-4 w-4" aria-hidden="true" />
@@ -85,6 +88,7 @@ export function DeliverablesEditor({
               <input
                 type="checkbox"
                 checked={item.completed}
+                disabled={disabled}
                 onChange={(event) =>
                   update(index, { completed: event.target.checked })
                 }
@@ -94,6 +98,7 @@ export function DeliverablesEditor({
               <div className="min-w-0 flex-1">
                 <input
                   value={item.text}
+                  disabled={disabled}
                   onChange={(event) => update(index, { text: event.target.value })}
                   aria-label={`Deliverable ${index + 1}`}
                   className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm font-medium text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
@@ -116,6 +121,7 @@ export function DeliverablesEditor({
                     ),
                   })
                 }
+                disabled={disabled}
                 className="rounded-md p-2 text-slate-500 hover:bg-red-50 hover:text-red-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
                 aria-label={`Remove deliverable ${index + 1}`}
               >
@@ -129,6 +135,7 @@ export function DeliverablesEditor({
       <button
         type="button"
         onClick={add}
+        disabled={disabled}
         className="mt-4 inline-flex items-center gap-2 rounded-lg border border-dashed border-indigo-300 px-4 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
       >
         <Plus className="h-4 w-4" aria-hidden="true" />

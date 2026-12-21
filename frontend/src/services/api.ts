@@ -7,8 +7,9 @@ import type {
   RequirementKind,
   SectionKey,
 } from "../types/contracts";
+import { getUnicodeLength } from "../utils/text";
 
-const DEFAULT_TIMEOUT_MS = 30_000;
+const DEFAULT_TIMEOUT_MS = 45_000;
 
 const categories: RequirementCategory[] = [
   "scope",
@@ -137,7 +138,7 @@ function isProjectResult(value: unknown): value is ProjectResult {
       "questions",
     ]) ||
     !isNonblank(value.original_request) ||
-    value.original_request.length > 10_000 ||
+    getUnicodeLength(value.original_request) > 10_000 ||
     !isRecord(value.requirements) ||
     !hasExactKeys(value.requirements, ["confirmed", "unclear", "missing"]) ||
     !Array.isArray(value.requirements.confirmed) ||
@@ -274,21 +275,44 @@ function getApiBaseUrl(): string {
       false,
     );
   }
+
   return configured.replace(/\/+$/, "");
+}
+
+function getApiTimeoutMs(): number {
+  const configured = import.meta.env.VITE_API_TIMEOUT_MS?.trim();
+  if (!configured) return DEFAULT_TIMEOUT_MS;
+  const parsed = Number(configured);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_TIMEOUT_MS;
 }
 
 export async function analyzeRequest(
   requestText: string,
   externalSignal?: AbortSignal,
-  timeoutMs = DEFAULT_TIMEOUT_MS,
+  timeoutMs?: number,
 ): Promise<ProjectResult> {
+  if (!isNonblank(requestText)) {
+    throw new ApiError(
+      "INVALID_INPUT",
+      "Enter a nonblank project request.",
+      false,
+    );
+  }
+  if (getUnicodeLength(requestText) > 10_000) {
+    throw new ApiError(
+      "INVALID_INPUT",
+      "The request must be at most 10,000 characters.",
+      false,
+    );
+  }
   const baseUrl = getApiBaseUrl();
+  const effectiveTimeoutMs = timeoutMs ?? getApiTimeoutMs();
   const controller = new AbortController();
   let timedOut = false;
   const timeout = window.setTimeout(() => {
     timedOut = true;
     controller.abort();
-  }, timeoutMs);
+  }, effectiveTimeoutMs);
 
   const abortFromCaller = () => controller.abort();
   externalSignal?.addEventListener("abort", abortFromCaller);
@@ -331,6 +355,13 @@ export async function analyzeRequest(
       throw new ApiError(
         "INVALID_MODEL_OUTPUT",
         "The server returned a response that does not match the project contract.",
+        true,
+      );
+    }
+    if (payload.original_request !== requestText) {
+      throw new ApiError(
+        "INVALID_MODEL_OUTPUT",
+        "The server returned analysis for a different request.",
         true,
       );
     }
