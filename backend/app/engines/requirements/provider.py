@@ -8,8 +8,18 @@ from app.core.config import Settings, get_settings
 from app.core.errors import AppError, ProviderError
 
 
+class StructuredOutputUnsupported(Exception):
+    """The provider does not support OpenAI-compatible response_format."""
+
+
 class ExtractionProvider(Protocol):
-    async def extract_json(self, system_prompt: str, user_prompt: str) -> dict[str, Any]: ...
+    async def extract_json(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        *,
+        structured_output: bool = True,
+    ) -> dict[str, Any]: ...
 
 
 class OpenAICompatibleProvider:
@@ -17,7 +27,13 @@ class OpenAICompatibleProvider:
         self.settings = settings or get_settings()
         self._client = client
 
-    async def extract_json(self, system_prompt: str, user_prompt: str) -> dict[str, Any]:
+    async def extract_json(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        *,
+        structured_output: bool = True,
+    ) -> dict[str, Any]:
         if not self.settings.provider_configured:
             raise ProviderError("PROVIDER_NOT_CONFIGURED")
 
@@ -31,8 +47,9 @@ class OpenAICompatibleProvider:
                 {"role": "user", "content": user_prompt},
             ],
             "temperature": 0,
-            "response_format": {"type": "json_object"},
         }
+        if structured_output:
+            payload["response_format"] = {"type": "json_object"}
         headers = {
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
@@ -62,6 +79,8 @@ class OpenAICompatibleProvider:
         if response.status_code == 429:
             raise ProviderError("PROVIDER_UNAVAILABLE")
         if response.status_code in (400, 422):
+            if structured_output and _unsupported_response_format(response):
+                raise StructuredOutputUnsupported
             raise AppError("INVALID_MODEL_OUTPUT")
         if response.status_code >= 500:
             raise ProviderError("PROVIDER_UNAVAILABLE")
@@ -102,6 +121,25 @@ class OpenAICompatibleProvider:
             raise AppError("INVALID_MODEL_OUTPUT")
         return parsed
 
-    async def complete(self, system_prompt: str, user_prompt: str) -> dict[str, Any]:
-        return await self.extract_json(system_prompt, user_prompt)
+    async def complete(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        *,
+        structured_output: bool = True,
+    ) -> dict[str, Any]:
+        return await self.extract_json(
+            system_prompt,
+            user_prompt,
+            structured_output=structured_output,
+        )
+
+
+def _unsupported_response_format(response: httpx.Response) -> bool:
+    try:
+        detail = response.json()
+    except ValueError:
+        return False
+    description = str(detail).lower()
+    return "response_format" in description or "json_object" in description
 

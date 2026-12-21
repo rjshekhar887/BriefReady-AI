@@ -5,16 +5,6 @@ import re
 from app.core.errors import ContractValidationError
 
 
-_NEGATION_TERMS = (
-    "no ",
-    "do not ",
-    "don't ",
-    "never ",
-    "without ",
-    "exclude ",
-    "excluded ",
-    "not include ",
-)
 _STOP_WORDS = {
     "a", "an", "and", "as", "at", "be", "build", "by", "for", "from", "have",
     "in", "it", "of", "or", "the", "to", "with", "create", "implement",
@@ -23,6 +13,20 @@ _UNCLEAR_SHORT_EVIDENCE = {
     "asap", "soon", "quickly", "modern", "modern-looking", "scalable", "scale",
     "flexible", "fast", "good", "nice", "simple", "tbd", "to be decided",
 }
+_CONDITIONAL_TERMS = (
+    " if ",
+    " unless ",
+    " maybe ",
+    " might ",
+    " could ",
+    " optional",
+    " optionally",
+    " possibly ",
+    " perhaps ",
+    " subject to ",
+    " depending on ",
+)
+_NEGATION_PATTERN = re.compile(r"\b(?:no|not|never|without|exclude|excluded)\b", re.IGNORECASE)
 
 
 def verify_exact_evidence(request_text: str, evidence: str | None, kind: str) -> None:
@@ -37,7 +41,12 @@ def verify_missing_evidence(evidence: str | None) -> None:
         raise ContractValidationError("Missing requirement evidence must be null")
 
 
-def verify_semantic_support(text: str, evidence: str, kind: str) -> None:
+def verify_semantic_support(
+    text: str,
+    evidence: str,
+    kind: str,
+    classification: str,
+) -> None:
     evidence_lower = evidence.lower()
     text_lower = text.lower()
 
@@ -62,7 +71,10 @@ def verify_semantic_support(text: str, evidence: str, kind: str) -> None:
     ):
         raise ContractValidationError("Evidence does not semantically support requirement text")
 
-    text_is_negated = any(term in text_lower for term in _NEGATION_TERMS)
+    if classification == "confirmed" and any(term in f" {evidence_lower} " for term in _CONDITIONAL_TERMS):
+        raise ContractValidationError("Conditional evidence must not be classified as confirmed")
+
+    text_is_negated = bool(_NEGATION_PATTERN.search(text_lower))
     if kind == "exclusion" or text_is_negated:
-        if not any(term in evidence_lower for term in _NEGATION_TERMS):
+        if not _NEGATION_PATTERN.search(evidence_lower):
             raise ContractValidationError("Exclusion evidence must preserve the negation")

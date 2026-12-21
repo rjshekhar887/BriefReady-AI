@@ -1,11 +1,14 @@
+import asyncio
+import json
+import os
+
 import httpx
 import pytest
-import os
 from pydantic import SecretStr
 
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError, ProviderError
-from app.engines.requirements.engine import _analyze_with_provider
+from app.engines.requirements.engine import _analyze_with_provider, analyze_requirements
 from app.engines.requirements.provider import OpenAICompatibleProvider
 from app.schemas.models import AnalysisResult
 
@@ -15,7 +18,7 @@ class FakeProvider:
         self.responses = iter(responses)
         self.calls = 0
 
-    async def extract_json(self, system_prompt, user_prompt):
+    async def extract_json(self, system_prompt, user_prompt, *, structured_output=True):
         self.calls += 1
         response = next(self.responses)
         if isinstance(response, Exception):
@@ -208,7 +211,6 @@ def test_provider_configuration_and_http_errors():
                 await provider.extract_json("system", "user")
             assert exc.value.code == "PROVIDER_UNAVAILABLE"
 
-    import asyncio
     asyncio.run(run())
 
 
@@ -239,3 +241,129 @@ async def test_genuine_provider_smoke():
     result = await analyze_requirements("Create a one-page portfolio. No login.")
     assert isinstance(result, AnalysisResult)
     assert result.original_request == "Create a one-page portfolio. No login."
+
+
+@pytest.mark.asyncio
+async def test_unsupported_json_mode_uses_one_json_only_fallback():
+    request_text = "Build a website."
+    extraction_result = extraction(confirmed=[{
+        "category": "scope",
+        "kind": "deliverable",
+        "text": "Build a website",
+        "evidence": "Build a website",
+        "reason": "Explicit request.",
+    }])
+    request_options = []
+
+    def handle(request):
+        body = json.loads(request.content)
+        request_options.append(body.get("response_format"))
+        if body.get("response_format"):
+            return httpx.Response(
+                400,
+                json={"error": {"message": "response_format json_object is unsupported"}},
+                request=request,
+            )
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": json.dumps(extraction_result)}}]},
+            request=request,
+        )
+
+    settings = Settings(
+        llm_base_url="https://example.com/v1",
+        llm_api_key=SecretStr("test-key"),
+        llm_model="test-model",
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        provider = OpenAICompatibleProvider(settings, client)
+        result = await _analyze_with_provider(request_text, provider)
+
+    assert request_options == [{"type": "json_object"}, None]
+    assert result.original_request == request_text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("evidence", ["build a website", "Build  a website"])
+async def test_case_or_whitespace_changed_evidence_is_rejected(evidence):
+    response = extraction(confirmed=[{
+        "category": "scope",
+        "kind": "deliverable",
+        "text": "Build a website",
+        "evidence": evidence,
+        "reason": "Explicit request.",
+    }])
+    provider = FakeProvider([response, response])
+
+    with pytest.raises(AppError) as exc:
+        await _analyze_with_provider("Build a website", provider)
+
+    assert exc.value.code == "INVALID_MODEL_OUTPUT"
+    assert provider.calls == 2
+
+
+@pytest.mark.asyncio
+async def test_conditional_work_cannot_be_confirmed():
+    request = "Add a payment gateway if the client approves the budget."
+    conditional = extraction(confirmed=[{
+        "category": "functionality",
+        "kind": "deliverable",
+        "text": "Add a payment gateway",
+        "evidence": request,
+        "reason": "It is requested conditionally.",
+    }])
+    unclear = extraction(unclear=[{
+        "category": "functionality",
+        "kind": "decision",
+        "text": "Confirm whether to add a payment gateway after budget approval",
+        "evidence": request,
+        "reason": "This functionality is conditional.",
+    }])
+    provider = FakeProvider([conditional, unclear])
+
+    result = await _analyze_with_provider(request, provider)
+
+    assert provider.calls == 2
+    assert not result.requirements.confirmed
+    assert result.requirements.unclear[0].evidence == request
+
+
+@pytest.mark.asyncio
+async def test_missing_provider_configuration_is_explicit():
+    provider = OpenAICompatibleProvider(Settings())
+    with pytest.raises(ProviderError) as exc:
+        await provider.extract_json("system", "user")
+    assert exc.value.code == "PROVIDER_NOT_CONFIGURED"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("failure", "expected_code"),
+    [
+        (httpx.ReadTimeout("timeout"), "PROVIDER_TIMEOUT"),
+        (httpx.ConnectError("network"), "PROVIDER_UNAVAILABLE"),
+    ],
+)
+async def test_timeout_and_transient_network_failures_are_classified(failure, expected_code):
+    settings = Settings(
+        llm_base_url="https://example.com/v1",
+        llm_api_key=SecretStr("test-key"),
+        llm_model="test-model",
+    )
+
+    def handle(request):
+        raise failure
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        provider = OpenAICompatibleProvider(settings, client)
+        with pytest.raises(ProviderError) as exc:
+            await provider.extract_json("system", "user")
+    assert exc.value.code == expected_code
+
+
+@pytest.mark.asyncio
+async def test_invalid_request_is_rejected_before_provider_configuration():
+    get_settings.cache_clear()
+    with pytest.raises(AppError) as exc:
+        await analyze_requirements("  \n")
+    assert exc.value.code == "INVALID_INPUT"

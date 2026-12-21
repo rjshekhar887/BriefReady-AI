@@ -52,3 +52,15 @@ def build_repair_user_prompt(request_text: str) -> str:
         f"{serialized}\n"
         "</CLIENT_REQUEST_JSON>"
     )
+
+
+def build_compatibility_user_prompt(request_text: str) -> str:
+    serialized = json.dumps(request_text, ensure_ascii=False)
+    return (
+        "Return a single valid JSON object only. Do not use markdown or surrounding text. "
+        "Follow the required extraction shape and copy evidence exactly from the client request. "
+        "Do not invent requirements or evidence.\n\n"
+        "<CLIENT_REQUEST_JSON>\n"
+        f"{serialized}\n"
+        "</CLIENT_REQUEST_JSON>"
+    )

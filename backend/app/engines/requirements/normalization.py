@@ -58,7 +58,12 @@ def normalize_extraction(raw: dict, original_request: str) -> AnalysisResult:
                 verify_missing_evidence(item.evidence)
             else:
                 verify_exact_evidence(original_request, item.evidence, item.kind)
-                verify_semantic_support(item.text, item.evidence or "", item.kind)
+                verify_semantic_support(
+                    item.text,
+                    item.evidence or "",
+                    item.kind,
+                    group_name,
+                )
 
             evidence_key = item.evidence
             duplicate_key = (

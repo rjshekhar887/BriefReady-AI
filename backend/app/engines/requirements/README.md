@@ -13,7 +13,7 @@ Configure these backend environment variables:
 - `LLM_MODEL`: provider model name
 - `LLM_TIMEOUT_SECONDS`: timeout in seconds, default `30`
 
-The provider uses `/chat/completions`, bearer authorization, a JSON-object response format, and HTTPX timeouts. Transient provider failures and provider timeouts receive at most one bounded retry attempt. Malformed or contract-invalid output receives at most one repair attempt. The complete analysis makes at most two provider calls.
+The provider uses `/chat/completions`, bearer authorization, a JSON-object response format, and HTTPX timeouts. If a provider rejects `response_format`, the engine retries once with a JSON-only prompt and strict local parsing instead. This compatibility retry, transient provider retry, and invalid-output repair all share a hard limit of two provider calls per analysis.
 
 ## Evidence and classification
 

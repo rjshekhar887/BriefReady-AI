@@ -8,10 +8,15 @@ from app.core.validation import validate_analysis
 from app.engines.requirements.normalization import normalize_extraction
 from app.engines.requirements.prompts import (
     SYSTEM_PROMPT,
+    build_compatibility_user_prompt,
     build_extraction_user_prompt,
     build_repair_user_prompt,
 )
-from app.engines.requirements.provider import ExtractionProvider, OpenAICompatibleProvider
+from app.engines.requirements.provider import (
+    ExtractionProvider,
+    OpenAICompatibleProvider,
+    StructuredOutputUnsupported,
+)
 from app.schemas.models import AnalyzeRequest, AnalysisResult
 
 
@@ -35,17 +40,29 @@ async def _analyze_with_provider(
     provider: ExtractionProvider,
 ) -> AnalysisResult:
     """Testable implementation with an injected provider."""
+    compatibility_mode = False
     for attempt in range(2):
         if attempt == 0:
             user_prompt = build_extraction_user_prompt(request_text)
+        elif compatibility_mode:
+            user_prompt = build_compatibility_user_prompt(request_text)
         else:
             user_prompt = build_repair_user_prompt(request_text)
 
         try:
-            raw = await provider.extract_json(SYSTEM_PROMPT, user_prompt)
+            raw = await provider.extract_json(
+                SYSTEM_PROMPT,
+                user_prompt,
+                structured_output=not compatibility_mode,
+            )
             result = normalize_extraction(raw, request_text)
             validate_analysis(result, request_text)
             return result
+        except StructuredOutputUnsupported as error:
+            if attempt == 0:
+                compatibility_mode = True
+                continue
+            raise AppError("INVALID_MODEL_OUTPUT") from error
         except ProviderError as error:
             if attempt == 0 and error.code in ("PROVIDER_TIMEOUT", "PROVIDER_UNAVAILABLE"):
                 continue
