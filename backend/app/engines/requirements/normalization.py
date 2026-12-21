@@ -63,6 +63,8 @@ def normalize_extraction(raw: dict, original_request: str) -> AnalysisResult:
                     item.evidence or "",
                     item.kind,
                     group_name,
+                    original_request,
+                    item.category,
                 )
 
             evidence_key = item.evidence

@@ -12,6 +12,10 @@ class StructuredOutputUnsupported(Exception):
     """The provider does not support OpenAI-compatible response_format."""
 
 
+class ProviderAuthenticationError(ProviderError):
+    """Provider credentials were rejected; do not retry the request."""
+
+
 class ExtractionProvider(Protocol):
     async def extract_json(
         self,
@@ -78,13 +82,13 @@ class OpenAICompatibleProvider:
             raise ProviderError("PROVIDER_TIMEOUT")
         if response.status_code == 429:
             raise ProviderError("PROVIDER_UNAVAILABLE")
+        if response.status_code in (401, 403):
+            raise ProviderAuthenticationError("PROVIDER_UNAVAILABLE")
         if response.status_code in (400, 422):
             if structured_output and _unsupported_response_format(response):
                 raise StructuredOutputUnsupported
             raise AppError("INVALID_MODEL_OUTPUT")
         if response.status_code >= 500:
-            raise ProviderError("PROVIDER_UNAVAILABLE")
-        if response.status_code in (401, 403):
             raise ProviderError("PROVIDER_UNAVAILABLE")
         if not 200 <= response.status_code < 300:
             raise ProviderError("PROVIDER_UNAVAILABLE")
