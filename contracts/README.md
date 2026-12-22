@@ -61,7 +61,7 @@ def validate_project(result: ProjectResult, request_text: str) -> None: ...
 def get_settings() -> Settings: ...
 ```
 
-Validators raise ContractValidationError (ValueError subclass); Pydantic wraps these as ValidationError during model construction. After receiving model output, Member 2 validates against the original argument. Member 3 validates the result against its input analysis. Member 1 validates combined ProjectResult against the actual request; translate invalid model output to AppError("INVALID_MODEL_OUTPUT"). ProviderError(code: ErrorCode) and AppError(code: ErrorCode) expose status_code and response() -> ErrorResponse. Never include raw payloads or credentials in errors. Engine implementations are intentionally absent in phase zero.
+Validators raise ContractValidationError (ValueError subclass); Pydantic wraps these as ValidationError during model construction. After receiving model output, Member 2 validates against the original argument. Member 3 validates the result against its input analysis. Member 1 validates combined ProjectResult against the actual request; translate invalid model output to AppError("INVALID_MODEL_OUTPUT"). ProviderError(code: ErrorCode) and AppError(code: ErrorCode) expose status_code and response() -> ErrorResponse. Never include raw payloads or credentials in errors. Engine implementations ship separately. The orchestrator resolves their canonical exports at runtime.
 
 ## REST interface
 
@@ -78,7 +78,7 @@ GET /ready -> 200 {"status":"ready"} only when configured and operational; other
 | 502 | INVALID_MODEL_OUTPUT | true |
 | 500 | INTERNAL_ERROR | false |
 
-Phase zero never returns successful analysis or readiness: when keys are configured but engines are absent, return 503 PROVIDER_UNAVAILABLE. This is non-release code.
+Readiness checks local configuration and engine availability only. With configuration but absent engines, readiness and valid analysis requests return 503 PROVIDER_UNAVAILABLE. See the [integration guide](../README.md) for verification steps.
 
 ## Configuration
 
