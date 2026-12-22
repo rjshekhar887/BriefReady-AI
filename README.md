@@ -2,9 +2,9 @@
 
 CodeUnited India 2026, Round 2 · [MIT](LICENSE)
 
-BriefReady turns a client's informal message into confirmed, unclear and missing requirements, a structured project brief, an actionable checklist and prioritized questions. Confirmed and unclear items carry exact source evidence. The intended UI supports editing and copying the outputs.
+BriefReady turns a client's informal message into confirmed, unclear and missing requirements, a structured project brief, an actionable checklist and prioritized questions. Confirmed and unclear items carry exact source evidence. The React UI supports editing and copying the outputs.
 
-**Integration status.** Phase Zero established the [frozen v1 contract](contracts/README.md), models, fixtures and validators. This branch connects the API to the two engine interfaces. Controlled tests exercise the full backend pipeline. Both engine implementations, live provider verification, the UI and public end-to-end verification are pending. A successful health check alone cannot certify the demo.
+**Integration status.** All four member contributions are integrated on `develop`: the API, requirement engine, deterministic brief engine and editable React UI use the [frozen v1 contract](contracts/README.md). The automated suite covers the assembled backend through a local fixture provider and tests the frontend against the shared contract. A live external LLM and public deployment must still be verified before release. A successful health check alone cannot certify the demo.
 
 ## Architecture and ownership
 
@@ -36,7 +36,7 @@ python -m pip check
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-The test suite needs no provider key. It includes exact comparison to [openapi.yaml](contracts/openapi.yaml), positive and negative fixtures, and controlled engine handoffs. CI runs backend checks on PRs into and pushes to develop. When frontend/package.json lands, commit the npm lockfile and supply noninteractive test, typecheck and build scripts for Node 22.
+The test suite needs no provider key. It includes exact comparison to [openapi.yaml](contracts/openapi.yaml), positive and negative fixtures, and controlled engine handoffs. CI runs backend and frontend checks on PRs into and pushes to develop. The integrated engine regression tests use a loopback fixture provider, exercise the actual HTTP adapter and both engines, and do not make external or billable requests.
 
 ### Configuration
 
@@ -50,6 +50,22 @@ Root [.env.example](.env.example) lists placeholders. Keep the root `.env` priva
 | LLM_TIMEOUT_SECONDS | Positive seconds up to 300, default 30. Use for HTTPX and the combined engine deadline. No orchestration retries. Timeout stops waiting while an already running sync thread can finish. |
 | CORS_ORIGINS | Comma-separated exact origins such as `http://localhost:5173,https://demo.example.org`. Omit paths and trailing slashes. Wildcards rejected. |
 | VITE_API_BASE_URL | Frontend only, in `frontend/.env.local` or Vercel. Use `http://127.0.0.1:8000` locally or the HTTPS backend origin without a path. |
+
+## Local frontend
+
+In a second terminal (Node 22 recommended):
+
+```sh
+cd frontend
+# Copy .env.example to .env.local; set VITE_API_BASE_URL=http://127.0.0.1:8000
+npm ci
+npm run test
+npm run typecheck
+npm run build
+npm run dev
+```
+
+Open http://localhost:5173. Ensure the backend is running and the configured CORS origins include the frontend origin. For actual generated results, set a real provider in the backend environment first. See [frontend setup](frontend/README.md).
 
 ## Frontend integration
 
@@ -71,7 +87,7 @@ On failure parse [ErrorResponse](contracts/fixtures/error-response.json). Displa
 
 ## Demo acceptance
 
-Run `python -m pytest tests/integration -k demo_scenarios` from backend for controlled outputs. After both real engines land, explicitly configure a test provider with a spending cap. Check readiness, then POST each synthetic message once with authorization for paid calls. For fixture rows use `original_request` from [fixtures](contracts/fixtures/) as the request_text. Compare the returned evidence, grouping, brief, questions and checklist manually against the source and repeat through the UI.
+Run `python -m pytest tests/integration -k demo_scenarios` from backend for controlled outputs. With both engines integrated, explicitly configure a test provider with a spending cap. Check readiness, then POST each synthetic message once with authorization for paid calls. For fixture rows use `original_request` from [fixtures](contracts/fixtures/) as the request_text. Compare the returned evidence, grouping, brief, questions and checklist manually against the source and repeat through the UI.
 
 | Scenario | Expected observation |
 | --- | --- |
