@@ -135,12 +135,14 @@ async def _analyze_with_provider(
                 retry_reason = "validation"
                 validation_feedback = (
                     f"The prior response failed deterministic evidence validation: {error}. "
-                    "Quote a single contiguous exact substring verbatim (never use '...' ellipses) "
-                    "including negation, exclusions, or conflicting context, keep text closely aligned "
-                    "with exact source words (for example, keep 'our team' rather than replacing it "
-                    "with 'client team'), put conditional/optional items ('may', 'could', 'maybe', 'if') "
-                    "in 'unclear', and use kind='exclusion' for items starting with 'avoid', 'never', "
-                    "or 'do not' (including security exclusions)."
+                    "Quote a single contiguous exact substring verbatim (never use '...' ellipses "
+                    "and never splice words like 'Do not include B' from a list 'Do not include A, B, or C.'). "
+                    "For multi-item exclusion lists, emit one kind='exclusion' item with the exact "
+                    "full sentence as evidence, including negation, exclusions, or conflicting context. "
+                    "Keep text closely aligned with exact source words "
+                    "(keep 'our team' rather than 'client team'), put conditional/optional items "
+                    "('may', 'could', 'maybe', 'if') in 'unclear', and use kind='exclusion' for "
+                    "items starting with 'avoid', 'never', or 'do not' (including security exclusions)."
                 )
                 logger.info("requirements_retry reason=contract_validation detail=%r attempt=%d", str(error), attempt + 1)
                 continue
