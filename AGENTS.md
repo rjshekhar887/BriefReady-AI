@@ -26,7 +26,7 @@ Use evidence exactly as supplied, keep quantities, exclusions and qualifiers, no
 
 ## Environment and verification
 
-Root .env.example documents LLM_BASE_URL (API root), LLM_API_KEY, LLM_MODEL, LLM_TIMEOUT_SECONDS, CORS_ORIGINS. Never use key in frontend. Frontend only: VITE_API_BASE_URL (origin without /api/v1). Copy root .env.example to .env and fill provider details, never commit .env. Restart after configuration changes.
+Root .env.example documents LLM_BASE_URL (API root), LLM_API_KEY, LLM_MODEL, optional LLM_FALLBACK_MODEL, LLM_TIMEOUT_SECONDS, CORS_ORIGINS. Never use key in frontend. Frontend only: VITE_API_BASE_URL (origin without /api/v1) and VITE_API_TIMEOUT_MS. Copy root .env.example to .env and fill provider details, never commit .env. Restart after configuration changes.
 
 From repository root install `python -m pip install -r backend/requirements-dev.txt`; from backend run `python -m pytest`, `python -m pytest tests/integration`, `python -m pytest tests/requirements` or `python -m pytest tests/brief` after the corresponding module is implemented; `python -m compileall -q app`. From frontend after implementation run npm ci, npm run test, npm run typecheck, npm run build (define scripts accordingly). Check shared contracts and all module tests; isolated passing tests are not integration success. Inspect git diff/status and owned-file boundaries; fetch latest develop, merge relevant upstream changes safely and rerun relevant tests. Report unverified checks honestly.
 
@@ -34,4 +34,4 @@ Commit only assigned files, push assigned branch and create PR targeting develop
 
 ## Scope
 
-Round 2: analyze one request, classify requirements with exact evidence, generate structured editable brief and checklist/questions, copy outputs, deploy working end-to-end demo. Foundation is intentionally non-release; no engine or frontend implementations yet. Round 3 candidates (not requirements): advanced exports, collaborative editing, persistence and richer analytics; only after core acceptance and team approval.
+Round 2: analyze one request, classify requirements with exact evidence, generate structured editable brief and checklist/questions, copy outputs, deploy working end-to-end demo. The Round 2 application is implemented, integrated and deployed. See README.md for the current public demo, tested release and limitations. Preserve the stable release and use reviewed PRs for subsequent changes. Round 3 candidates (not requirements): advanced exports, collaborative editing, persistence and richer analytics; only after core acceptance and team approval.
