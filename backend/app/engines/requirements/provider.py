@@ -50,15 +50,23 @@ class OpenAICompatibleProvider:
         user_prompt: str,
         *,
         structured_output: bool = True,
+        model: str | None = None,
+        timeout_seconds: float | None = None,
     ) -> dict[str, Any]:
         if not self.settings.provider_configured:
             raise ProviderError("PROVIDER_NOT_CONFIGURED")
 
+        active_model = (model or self.settings.llm_model).strip()
+        active_timeout = (
+            timeout_seconds
+            if timeout_seconds is not None and timeout_seconds > 0
+            else self.settings.llm_timeout_seconds
+        )
         base_url = self.settings.llm_base_url.rstrip("/")
         url = f"{base_url}/chat/completions"
         api_key = self.settings.llm_api_key.get_secret_value()
         payload = {
-            "model": self.settings.llm_model,
+            "model": active_model,
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
@@ -80,17 +88,17 @@ class OpenAICompatibleProvider:
                     url,
                     json=payload,
                     headers=headers,
-                    timeout=self.settings.llm_timeout_seconds,
+                    timeout=active_timeout,
                 )
             else:
                 async with httpx.AsyncClient(
-                    timeout=httpx.Timeout(self.settings.llm_timeout_seconds)
+                    timeout=httpx.Timeout(active_timeout)
                 ) as client:
                     response = await client.post(url, json=payload, headers=headers)
         except httpx.TimeoutException as exc:
             logger.warning(
                 "provider_request_failed model=%s error=%s duration_ms=%.1f",
-                self.settings.llm_model,
+                active_model,
                 type(exc).__name__,
                 (monotonic() - started) * 1000,
             )
@@ -98,7 +106,7 @@ class OpenAICompatibleProvider:
         except httpx.TransportError as exc:
             logger.warning(
                 "provider_request_failed model=%s error=%s duration_ms=%.1f",
-                self.settings.llm_model,
+                active_model,
                 type(exc).__name__,
                 (monotonic() - started) * 1000,
             )
@@ -108,7 +116,7 @@ class OpenAICompatibleProvider:
         if response.status_code == 408 or response.status_code == 504:
             logger.warning(
                 "provider_http_error model=%s status=%d duration_ms=%.1f",
-                self.settings.llm_model,
+                active_model,
                 response.status_code,
                 elapsed_ms,
             )
@@ -116,7 +124,7 @@ class OpenAICompatibleProvider:
         if response.status_code == 429:
             logger.warning(
                 "provider_http_error model=%s status=%d duration_ms=%.1f",
-                self.settings.llm_model,
+                active_model,
                 response.status_code,
                 elapsed_ms,
             )
@@ -124,7 +132,7 @@ class OpenAICompatibleProvider:
         if response.status_code in (401, 403):
             logger.warning(
                 "provider_http_error model=%s status=%d duration_ms=%.1f",
-                self.settings.llm_model,
+                active_model,
                 response.status_code,
                 elapsed_ms,
             )
@@ -132,7 +140,7 @@ class OpenAICompatibleProvider:
         if response.status_code == 404:
             logger.warning(
                 "provider_http_error model=%s status=%d duration_ms=%.1f",
-                self.settings.llm_model,
+                active_model,
                 response.status_code,
                 elapsed_ms,
             )
@@ -141,14 +149,14 @@ class OpenAICompatibleProvider:
             if structured_output and _unsupported_response_format(response):
                 logger.info(
                     "provider_structured_output_unsupported model=%s status=%d duration_ms=%.1f",
-                    self.settings.llm_model,
+                    active_model,
                     response.status_code,
                     elapsed_ms,
                 )
                 raise StructuredOutputUnsupported
             logger.warning(
                 "provider_http_error model=%s status=%d duration_ms=%.1f",
-                self.settings.llm_model,
+                active_model,
                 response.status_code,
                 elapsed_ms,
             )
@@ -156,7 +164,7 @@ class OpenAICompatibleProvider:
         if response.status_code >= 500:
             logger.warning(
                 "provider_http_error model=%s status=%d duration_ms=%.1f",
-                self.settings.llm_model,
+                active_model,
                 response.status_code,
                 elapsed_ms,
             )
@@ -164,7 +172,7 @@ class OpenAICompatibleProvider:
         if not 200 <= response.status_code < 300:
             logger.warning(
                 "provider_http_error model=%s status=%d duration_ms=%.1f",
-                self.settings.llm_model,
+                active_model,
                 response.status_code,
                 elapsed_ms,
             )
@@ -179,14 +187,14 @@ class OpenAICompatibleProvider:
         except (KeyError, IndexError, TypeError, ValueError) as exc:
             logger.warning(
                 "provider_payload_malformed model=%s duration_ms=%.1f",
-                self.settings.llm_model,
+                active_model,
                 elapsed_ms,
             )
             raise AppError("INVALID_MODEL_OUTPUT") from exc
 
         logger.info(
             "provider_request_ok model=%s status=%d duration_ms=%.1f finish_reason=%s prompt_tokens=%s completion_tokens=%s",
-            self.settings.llm_model,
+            active_model,
             response.status_code,
             elapsed_ms,
             finish_reason,
@@ -196,7 +204,7 @@ class OpenAICompatibleProvider:
         if finish_reason == "length":
             logger.warning(
                 "provider_output_truncated model=%s completion_tokens=%s",
-                self.settings.llm_model,
+                active_model,
                 usage.get("completion_tokens"),
             )
             raise AppError("INVALID_MODEL_OUTPUT")
@@ -222,7 +230,7 @@ class OpenAICompatibleProvider:
         except json.JSONDecodeError as exc:
             logger.warning(
                 "provider_json_decode_failed model=%s finish_reason=%s content_len=%d",
-                self.settings.llm_model,
+                active_model,
                 finish_reason,
                 len(text),
             )
