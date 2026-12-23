@@ -1351,3 +1351,565 @@ def test_supporting_gerund_and_calendar_date_label_are_grounded():
             }]),
             "Complete it ASAP.",
         )
+
+
+class ModelAwareFakeProvider:
+    def __init__(self, responses):
+        self.responses = iter(responses)
+        self.calls: list[dict] = []
+
+    async def extract_json(
+        self,
+        system_prompt,
+        user_prompt,
+        *,
+        structured_output=True,
+        model=None,
+        timeout_seconds=None,
+    ):
+        self.calls.append({
+            "model": model,
+            "structured_output": structured_output,
+            "timeout_seconds": timeout_seconds,
+            "user_prompt": user_prompt,
+        })
+        response = next(self.responses)
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+
+def test_settings_fallback_model_normalization():
+    base = dict(
+        llm_base_url="https://example.com/v1",
+        llm_api_key=SecretStr("test-key"),
+        llm_model="primary-model",
+    )
+    assert Settings(**base, llm_fallback_model="").fallback_model is None
+    assert Settings(**base, llm_fallback_model="   ").fallback_model is None
+    assert Settings(**base, llm_fallback_model="primary-model").fallback_model is None
+    assert Settings(**base, llm_fallback_model=" fallback-model ").fallback_model == "fallback-model"
+
+
+@pytest.mark.asyncio
+async def test_transient_503_switches_to_fallback_and_keeps_validation_repair_budget():
+    request = "Build a college event website."
+    invalid = extraction(confirmed=[{
+        "category": "scope",
+        "kind": "deliverable",
+        "text": "Build a college event portal with registration",
+        "evidence": "Build a college event website.",
+        "reason": "Unsupported extra noun.",
+    }])
+    valid = extraction(confirmed=[{
+        "category": "scope",
+        "kind": "deliverable",
+        "text": "Build a college event website",
+        "evidence": "Build a college event website.",
+        "reason": "Explicit request.",
+    }])
+    provider = ModelAwareFakeProvider([
+        ProviderError("PROVIDER_UNAVAILABLE"),
+        invalid,
+        valid,
+    ])
+    result = await _analyze_with_provider(
+        request,
+        provider,
+        primary_model="primary-model",
+        fallback_model="fallback-model",
+        timeout_seconds=30.0,
+    )
+    assert len(result.requirements.confirmed) == 1
+    assert [c["model"] for c in provider.calls] == [
+        "primary-model",
+        "fallback-model",
+        "fallback-model",
+    ]
+    assert provider.calls[2]["timeout_seconds"] is not None
+    assert provider.calls[2]["timeout_seconds"] <= provider.calls[0]["timeout_seconds"]
+    assert "Evidence does not semantically support" in provider.calls[2]["user_prompt"]
+
+
+@pytest.mark.asyncio
+async def test_retry_budget_never_exceeds_three_provider_calls():
+    request = "Build a website."
+    invalid = extraction(confirmed=[{
+        "category": "scope",
+        "kind": "deliverable",
+        "text": "Build a website",
+        "evidence": "fabricated",
+        "reason": "Bad evidence.",
+    }])
+    provider = ModelAwareFakeProvider([
+        ProviderError("PROVIDER_UNAVAILABLE"),
+        invalid,
+        invalid,
+        invalid,
+    ])
+    with pytest.raises(AppError) as exc:
+        await _analyze_with_provider(
+            request,
+            provider,
+            primary_model="primary-model",
+            fallback_model="fallback-model",
+            timeout_seconds=30.0,
+        )
+    assert exc.value.code == "INVALID_MODEL_OUTPUT"
+    assert len(provider.calls) == 3
+
+
+@pytest.mark.asyncio
+async def test_primary_404_uses_fallback_but_auth_error_never_falls_back():
+    from app.engines.requirements.provider import ProviderNonRetryableError
+
+    request = "Build a website."
+    valid = extraction(confirmed=[{
+        "category": "scope",
+        "kind": "deliverable",
+        "text": "Build a website",
+        "evidence": "Build a website.",
+        "reason": "Explicit.",
+    }])
+    p_404 = ModelAwareFakeProvider([ProviderNonRetryableError("PROVIDER_UNAVAILABLE"), valid])
+    result = await _analyze_with_provider(
+        request,
+        p_404,
+        primary_model="deprecated-model",
+        fallback_model="fallback-model",
+    )
+    assert len(result.requirements.confirmed) == 1
+    assert [c["model"] for c in p_404.calls] == ["deprecated-model", "fallback-model"]
+
+    p_401 = ModelAwareFakeProvider([ProviderAuthenticationError("PROVIDER_UNAVAILABLE"), valid])
+    with pytest.raises(ProviderAuthenticationError):
+        await _analyze_with_provider(
+            request,
+            p_401,
+            primary_model="primary-model",
+            fallback_model="fallback-model",
+        )
+    assert len(p_401.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_shared_deadline_prevents_retry_when_time_budget_is_exhausted():
+    request = "Build a website."
+    provider = ModelAwareFakeProvider([
+        ProviderError("PROVIDER_UNAVAILABLE"),
+        extraction(confirmed=[]),
+    ])
+    with pytest.raises(ProviderError) as exc:
+        await _analyze_with_provider(
+            request,
+            provider,
+            primary_model="primary-model",
+            fallback_model="fallback-model",
+            timeout_seconds=0.5,
+        )
+    assert exc.value.code == "PROVIDER_UNAVAILABLE"
+    assert len(provider.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_provider_double_503_stops_after_two_calls_without_third_attempt():
+    request = "Build a website."
+    provider = ModelAwareFakeProvider([
+        ProviderError("PROVIDER_UNAVAILABLE"),
+        ProviderError("PROVIDER_UNAVAILABLE"),
+        extraction(confirmed=[]),
+    ])
+    with pytest.raises(ProviderError) as exc:
+        await _analyze_with_provider(
+            request,
+            provider,
+            primary_model="primary-model",
+            fallback_model="fallback-model",
+        )
+    assert exc.value.code == "PROVIDER_UNAVAILABLE"
+    assert len(provider.calls) == 2
+
+
+def test_unclear_needs_confirmation_metalanguage_is_accepted_but_confirmed_stays_strict():
+    request = "Milestones are not defined yet."
+    result = normalize_extraction(
+        extraction(unclear=[{
+            "category": "timeline",
+            "kind": "decision",
+            "text": "Milestones need confirmation as they are not defined yet.",
+            "evidence": request,
+            "reason": "Milestones are undecided.",
+        }]),
+        request,
+    )
+    assert len(result.requirements.unclear) == 1
+
+    with pytest.raises(ContractValidationError):
+        normalize_extraction(
+            extraction(confirmed=[{
+                "category": "timeline",
+                "kind": "decision",
+                "text": "Milestones need confirmation as they are not defined yet.",
+                "evidence": request,
+                "reason": "Should not confirm an undecided item with extra wording.",
+            }]),
+            request,
+        )
+
+
+def test_college_event_pronoun_we_and_finalization_do_not_false_fail():
+    request = (
+        "Build a modern college event management website using React and FastAPI with PostgreSQL.\n\n"
+        "Students should be able to register for events, view schedules, and receive confirmation emails. "
+        "Administrators should be able to manage events and export participant lists.\n\n"
+        "Our maximum budget is ₹50,000, and the project must be delivered by January 30, 2027. "
+        "We will provide the college logo and event information.\n\n"
+        "Do not include online payments, live video streaming, or native mobile applications.\n\n"
+        "We might need QR-based attendance tracking, but that has not been finalized."
+    )
+    result = normalize_extraction(
+        extraction(
+            confirmed=[
+                {
+                    "category": "responsibility",
+                    "kind": "decision",
+                    "text": "We will provide the college logo and event information",
+                    "evidence": "We will provide the college logo and event information.",
+                    "reason": "Explicit client asset responsibility.",
+                },
+                {
+                    "category": "scope",
+                    "kind": "exclusion",
+                    "text": "Do not include online payments, live video streaming, or native mobile applications.",
+                    "evidence": "Do not include online payments, live video streaming, or native mobile applications.",
+                    "reason": "Explicit exclusions.",
+                },
+            ],
+            unclear=[
+                {
+                    "category": "functionality",
+                    "kind": "decision",
+                    "text": "QR-based attendance tracking needs finalization",
+                    "evidence": "We might need QR-based attendance tracking, but that has not been finalized.",
+                    "reason": "Feature is conditional and not finalized.",
+                },
+                {
+                    "category": "functionality",
+                    "kind": "decision",
+                    "text": "QR-based attendance tracking needs to be confirmed as it has not been finalized yet",
+                    "evidence": "We might need QR-based attendance tracking, but that has not been finalized.",
+                    "reason": "Feature is conditional and not finalized.",
+                },
+            ],
+        ),
+        request,
+    )
+    assert len(result.requirements.confirmed) == 2
+    assert len(result.requirements.unclear) == 2
+
+    with pytest.raises(ContractValidationError):
+        normalize_extraction(
+            extraction(confirmed=[{
+                "category": "functionality",
+                "kind": "deliverable",
+                "text": "QR-based attendance tracking",
+                "evidence": "We might need QR-based attendance tracking, but that has not been finalized.",
+                "reason": "Must not confirm conditional QR tracking.",
+            }]),
+            request,
+        )
+
+
+def test_optional_field_preserved_in_confirmed_form_but_stripped_optional_rejected():
+    request = (
+        "Registered alumni can submit RSVP details including full name, "
+        "graduation year, and optional guest count."
+    )
+    ok = normalize_extraction(
+        extraction(confirmed=[{
+            "category": "functionality",
+            "kind": "deliverable",
+            "text": "Submit RSVP details including full name, graduation year, and optional guest count",
+            "evidence": request,
+            "reason": "Explicit RSVP form preserving optionality of guest count.",
+        }]),
+        request,
+    )
+    assert len(ok.requirements.confirmed) == 1
+
+    # Stripping "optional" from the field text MUST still be rejected.
+    with pytest.raises(ContractValidationError):
+        normalize_extraction(
+            extraction(confirmed=[{
+                "category": "functionality",
+                "kind": "deliverable",
+                "text": "Submit RSVP details including full name, graduation year, and guest count",
+                "evidence": request,
+                "reason": "Should fail because 'optional' was dropped.",
+            }]),
+            request,
+        )
+
+    # Modal conditional ("might") MUST still be rejected even if echoed.
+    modal_req = "Might include optional guest count."
+    with pytest.raises(ContractValidationError):
+        normalize_extraction(
+            extraction(confirmed=[{
+                "category": "functionality",
+                "kind": "deliverable",
+                "text": "Include optional guest count",
+                "evidence": modal_req,
+                "reason": "Should fail because 'might' is conditional.",
+            }]),
+            modal_req,
+        )
+
+
+def test_cross_clause_conditional_and_member_do_not_poison_unrelated_confirmations():
+    request = (
+        "Public Pages: Home, About, and Annual Events Calendar. "
+        "Maximum budget is INR 95000. "
+        "Committee members will gather updated copy and event imagery. "
+        "Do not include private member-to-member messaging. "
+        "The web application should handle missing optional event banner images gracefully. "
+        "Administrators want summary counts when a maximum attendee cap is set on an event."
+    )
+    result = normalize_extraction(
+        extraction(confirmed=[
+            {
+                "category": "scope",
+                "kind": "deliverable",
+                "text": "Public pages: Home, About, and Annual Events Calendar",
+                "evidence": "Public Pages: Home, About, and Annual Events Calendar.",
+                "reason": "Explicit page list.",
+            },
+            {
+                "category": "budget",
+                "kind": "constraint",
+                "text": "Maximum budget is INR 95000",
+                "evidence": "Maximum budget is INR 95000.",
+                "reason": "Explicit budget.",
+            },
+            {
+                "category": "content",
+                "kind": "decision",
+                "text": "Committee members will gather updated copy and event imagery",
+                "evidence": "Committee members will gather updated copy and event imagery.",
+                "reason": "Explicit content responsibility.",
+            },
+            {
+                "category": "scope",
+                "kind": "exclusion",
+                "text": "Do not include private member-to-member messaging",
+                "evidence": "Do not include private member-to-member messaging.",
+                "reason": "Explicit exclusion.",
+            },
+        ]),
+        request,
+    )
+    assert len(result.requirements.confirmed) == 4
+
+    # Real conflict on the excluded feature MUST still be rejected.
+    with pytest.raises(ContractValidationError):
+        normalize_extraction(
+            extraction(confirmed=[{
+                "category": "functionality",
+                "kind": "deliverable",
+                "text": "Include private member-to-member messaging",
+                "evidence": "Do not include private member-to-member messaging.",
+                "reason": "Must fail.",
+            }]),
+            request,
+        )
+
+
+def test_runtime_error_handling_if_clause_is_confirmed_but_scope_condition_rejected():
+    error_req = (
+        "If the email service temporarily fails, display a clear message "
+        "asking the attendee to save their confirmation reference."
+    )
+    result = normalize_extraction(
+        extraction(confirmed=[{
+            "category": "functionality",
+            "kind": "constraint",
+            "text": "If email service fails, display a message asking the attendee to save their confirmation reference",
+            "evidence": error_req,
+            "reason": "Explicit deterministic error-handling requirement.",
+        }]),
+        error_req,
+    )
+    assert len(result.requirements.confirmed) == 1
+
+    scope_cond = "If the client approves the budget, add online payments."
+    with pytest.raises(ContractValidationError):
+        normalize_extraction(
+            extraction(confirmed=[{
+                "category": "functionality",
+                "kind": "deliverable",
+                "text": "Add online payments",
+                "evidence": scope_cond,
+                "reason": "Must fail because approval condition is unresolved.",
+            }]),
+            scope_cond,
+        )
+
+    time_cond = "If time permits, add dark mode."
+    with pytest.raises(ContractValidationError):
+        normalize_extraction(
+            extraction(confirmed=[{
+                "category": "design",
+                "kind": "deliverable",
+                "text": "Add dark mode",
+                "evidence": time_cond,
+                "reason": "Must fail because time-permits is conditional.",
+            }]),
+            time_cond,
+        )
+
+
+def test_passive_voice_explicitly_excluded_is_accepted():
+    request = (
+        "Historical alumni data import from legacy Excel spreadsheets is "
+        "explicitly excluded from this initial phase."
+    )
+    result = normalize_extraction(
+        extraction(confirmed=[{
+            "category": "scope",
+            "kind": "exclusion",
+            "text": request,
+            "evidence": request,
+            "reason": "Explicit passive-voice exclusion.",
+        }]),
+        request,
+    )
+    assert result.requirements.confirmed[0].kind == "exclusion"
+
+
+def test_morphological_stems_and_grounded_abbreviations():
+    request = (
+        "We are building a web application using React. "
+        "After submitting an RSVP, send a confirmation email. "
+        "Include descriptive alternative text and administrator account bootstrap instructions."
+    )
+    result = normalize_extraction(
+        extraction(confirmed=[
+            {
+                "category": "technical",
+                "kind": "decision",
+                "text": "The application will be built using React",
+                "evidence": "We are building a web application using React.",
+                "reason": "Verb tense matches 'building'.",
+            },
+            {
+                "category": "functionality",
+                "kind": "deliverable",
+                "text": "Send a confirmation email after RSVP submission",
+                "evidence": "After submitting an RSVP, send a confirmation email.",
+                "reason": "Nominalization matches 'submitting'.",
+            },
+            {
+                "category": "technical",
+                "kind": "constraint",
+                "text": "Descriptive alt text and admin account bootstrap instructions",
+                "evidence": "Include descriptive alternative text and administrator account bootstrap instructions.",
+                "reason": "Abbreviations strictly match full words in evidence.",
+            },
+        ]),
+        request,
+    )
+    assert len(result.requirements.confirmed) == 3
+
+    # Unbacked abbreviation MUST still be rejected.
+    with pytest.raises(ContractValidationError):
+        normalize_extraction(
+            extraction(confirmed=[{
+                "category": "technical",
+                "kind": "constraint",
+                "text": "Include an admin dashboard",
+                "evidence": "Build a bakery website.",
+                "reason": "No administrator in evidence.",
+            }]),
+            "Build a bakery website.",
+        )
+
+
+def test_avoid_unnecessary_does_not_bleed_across_coordinate_clause():
+    request = (
+        "Visitors can browse upcoming reunions filtered by event category. "
+        "Public pages should avoid loading unnecessary large media assets on initial render, "
+        "and event search filters should remain responsive when browsing archived events."
+    )
+    result = normalize_extraction(
+        extraction(confirmed=[{
+            "category": "functionality",
+            "kind": "deliverable",
+            "text": "Visitors can browse upcoming reunions filtered by event category",
+            "evidence": "Visitors can browse upcoming reunions filtered by event category.",
+            "reason": "Explicit browsing requirement.",
+        }]),
+        request,
+    )
+    assert len(result.requirements.confirmed) == 1
+
+
+def test_when_runtime_rule_preserved_in_confirmed_but_dropped_or_approval_rejected():
+    request = (
+        "Administrators want summary counts showing remaining seat capacity "
+        "when a maximum attendee cap is set on an event."
+    )
+    ok = normalize_extraction(
+        extraction(confirmed=[{
+            "category": "functionality",
+            "kind": "deliverable",
+            "text": request,
+            "evidence": request,
+            "reason": "Exact verbatim runtime rule.",
+        }]),
+        request,
+    )
+    assert len(ok.requirements.confirmed) == 1
+
+    # Dropping the "when ..." qualifier MUST still fail.
+    with pytest.raises(ContractValidationError):
+        normalize_extraction(
+            extraction(confirmed=[{
+                "category": "functionality",
+                "kind": "deliverable",
+                "text": "Administrators want summary counts showing remaining seat capacity",
+                "evidence": request,
+                "reason": "Dropped 'when' qualifier.",
+            }]),
+            request,
+        )
+
+    # Approval condition with "when" MUST still fail.
+    approval_req = "Add payment processing when the client approves the budget."
+    with pytest.raises(ContractValidationError):
+        normalize_extraction(
+            extraction(confirmed=[{
+                "category": "functionality",
+                "kind": "deliverable",
+                "text": approval_req,
+                "evidence": approval_req,
+                "reason": "Approval condition cannot be confirmed.",
+            }]),
+            approval_req,
+        )
+
+
+def test_committee_directory_does_not_collide_with_optional_committee_note():
+    request = (
+        "Public Pages: Home, About, Committee Directory, and Contact Us. "
+        "The organizing committee optionally tracks student volunteer shifts during flagship events."
+    )
+    result = normalize_extraction(
+        extraction(confirmed=[{
+            "category": "scope",
+            "kind": "deliverable",
+            "text": "Public Pages: Home, About, Committee Directory, and Contact Us",
+            "evidence": "Public Pages: Home, About, Committee Directory, and Contact Us.",
+            "reason": "Explicit page list.",
+        }]),
+        request,
+    )
+    assert len(result.requirements.confirmed) == 1

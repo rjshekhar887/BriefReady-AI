@@ -47,7 +47,8 @@ Root [.env.example](.env.example) lists placeholders. Keep the root `.env` priva
 | LLM_BASE_URL | OpenAI-compatible API root, e.g. `https://provider.example/v1`. Member 2 appends `/chat/completions` once. Use HTTPS in production. |
 | LLM_API_KEY | Backend secret, used only for provider authorization. |
 | LLM_MODEL | Provider model identifier supporting structured JSON (verified with `gemini-3.1-flash-lite`). |
-| LLM_TIMEOUT_SECONDS | Positive seconds up to 300, default 30 (`60` recommended in production). Use for HTTPX and the combined engine deadline. Timeout stops waiting while an already running sync thread can finish. |
+| LLM_FALLBACK_MODEL | Optional backend-only fallback model used once on transient provider errors (`503`, `504`, transport failures, or `404`). Ignored when blank or identical to `LLM_MODEL`. |
+| LLM_TIMEOUT_SECONDS | Positive seconds up to 300, default 30 (`60` recommended in production). Shared overall deadline across all bounded attempts (max 3 provider calls per analysis). Timeout stops waiting while an already running sync thread can finish. |
 | CORS_ORIGINS | Comma-separated exact origins such as `http://localhost:5173,https://demo.example.org`. Omit paths and trailing slashes. Wildcards rejected. |
 | MAX_REQUEST_BODY_BYTES | Optional raw body limit for `POST /api/v1/analyze` (default `262144` bytes / 256 KB). |
 | RATE_LIMIT_REQUESTS | Optional per-IP sliding-window limit per worker process (default `15`; `0` disables). |
