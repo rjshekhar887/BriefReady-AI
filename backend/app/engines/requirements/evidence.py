@@ -58,6 +58,9 @@ _CONFLICT_METALANGUAGE_WORDS = {
     "inconsistent", "stating", "state", "stated", "uncertain", "unclear",
     "unresolved", "vs", "discrepancy",
 }
+_UNCLEAR_METALANGUAGE_WORDS = {
+    "clarification", "confirmation", "confirmed", "they", "them",
+}
 _BRIDGE_WORDS = _NONCONTENT_WORDS | {
     "account", "feature", "features", "functionality", "application", "for",
     "their", "personal",
@@ -177,11 +180,11 @@ def verify_semantic_support(
             "Evidence does not support the stated quantities or dates"
         )
     if text_tokens and evidence_lower not in _UNCLEAR_SHORT_EVIDENCE:
-        required_tokens = (
-            text_tokens - _CONFLICT_METALANGUAGE_WORDS
-            if classification == "unclear" and _describes_conflict(text_lower)
-            else set(text_tokens)
-        )
+        required_tokens = set(text_tokens)
+        if classification == "unclear":
+            required_tokens -= _UNCLEAR_METALANGUAGE_WORDS
+            if _describes_conflict(text_lower):
+                required_tokens -= _CONFLICT_METALANGUAGE_WORDS
         # Allow faithful third-person normalization of first-person client requests
         # ("Our team will provide..." -> "Client team will provide...").
         if (

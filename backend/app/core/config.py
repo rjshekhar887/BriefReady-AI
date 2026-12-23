@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     llm_base_url: str = ""
     llm_api_key: SecretStr = SecretStr("")
     llm_model: str = ""
+    llm_fallback_model: str = ""
     llm_timeout_seconds: float = Field(default=30, gt=0, le=300)
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     max_request_body_bytes: int = Field(default=262_144, ge=16_384, le=1_048_576)
@@ -60,6 +61,14 @@ class Settings(BaseSettings):
         return bool(
             self.llm_base_url and self.llm_api_key.get_secret_value().strip() and self.llm_model.strip()
         )
+
+    @property
+    def fallback_model(self) -> str | None:
+        candidate = self.llm_fallback_model.strip()
+        primary = self.llm_model.strip()
+        if candidate and candidate != primary:
+            return candidate
+        return None
 
     @property
     def allowed_origins(self) -> list[str]:

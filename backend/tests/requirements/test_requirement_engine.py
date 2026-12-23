@@ -1351,3 +1351,207 @@ def test_supporting_gerund_and_calendar_date_label_are_grounded():
             }]),
             "Complete it ASAP.",
         )
+
+
+class ModelAwareFakeProvider:
+    def __init__(self, responses):
+        self.responses = iter(responses)
+        self.calls: list[dict] = []
+
+    async def extract_json(
+        self,
+        system_prompt,
+        user_prompt,
+        *,
+        structured_output=True,
+        model=None,
+        timeout_seconds=None,
+    ):
+        self.calls.append({
+            "model": model,
+            "structured_output": structured_output,
+            "timeout_seconds": timeout_seconds,
+            "user_prompt": user_prompt,
+        })
+        response = next(self.responses)
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+
+def test_settings_fallback_model_normalization():
+    base = dict(
+        llm_base_url="https://example.com/v1",
+        llm_api_key=SecretStr("test-key"),
+        llm_model="primary-model",
+    )
+    assert Settings(**base, llm_fallback_model="").fallback_model is None
+    assert Settings(**base, llm_fallback_model="   ").fallback_model is None
+    assert Settings(**base, llm_fallback_model="primary-model").fallback_model is None
+    assert Settings(**base, llm_fallback_model=" fallback-model ").fallback_model == "fallback-model"
+
+
+@pytest.mark.asyncio
+async def test_transient_503_switches_to_fallback_and_keeps_validation_repair_budget():
+    request = "Build a college event website."
+    invalid = extraction(confirmed=[{
+        "category": "scope",
+        "kind": "deliverable",
+        "text": "Build a college event portal with registration",
+        "evidence": "Build a college event website.",
+        "reason": "Unsupported extra noun.",
+    }])
+    valid = extraction(confirmed=[{
+        "category": "scope",
+        "kind": "deliverable",
+        "text": "Build a college event website",
+        "evidence": "Build a college event website.",
+        "reason": "Explicit request.",
+    }])
+    provider = ModelAwareFakeProvider([
+        ProviderError("PROVIDER_UNAVAILABLE"),
+        invalid,
+        valid,
+    ])
+    result = await _analyze_with_provider(
+        request,
+        provider,
+        primary_model="primary-model",
+        fallback_model="fallback-model",
+        timeout_seconds=30.0,
+    )
+    assert len(result.requirements.confirmed) == 1
+    assert [c["model"] for c in provider.calls] == [
+        "primary-model",
+        "fallback-model",
+        "fallback-model",
+    ]
+    assert provider.calls[2]["timeout_seconds"] is not None
+    assert provider.calls[2]["timeout_seconds"] <= provider.calls[0]["timeout_seconds"]
+    assert "Evidence does not semantically support" in provider.calls[2]["user_prompt"]
+
+
+@pytest.mark.asyncio
+async def test_retry_budget_never_exceeds_three_provider_calls():
+    request = "Build a website."
+    invalid = extraction(confirmed=[{
+        "category": "scope",
+        "kind": "deliverable",
+        "text": "Build a website",
+        "evidence": "fabricated",
+        "reason": "Bad evidence.",
+    }])
+    provider = ModelAwareFakeProvider([
+        ProviderError("PROVIDER_UNAVAILABLE"),
+        invalid,
+        invalid,
+        invalid,
+    ])
+    with pytest.raises(AppError) as exc:
+        await _analyze_with_provider(
+            request,
+            provider,
+            primary_model="primary-model",
+            fallback_model="fallback-model",
+            timeout_seconds=30.0,
+        )
+    assert exc.value.code == "INVALID_MODEL_OUTPUT"
+    assert len(provider.calls) == 3
+
+
+@pytest.mark.asyncio
+async def test_primary_404_uses_fallback_but_auth_error_never_falls_back():
+    from app.engines.requirements.provider import ProviderNonRetryableError
+
+    request = "Build a website."
+    valid = extraction(confirmed=[{
+        "category": "scope",
+        "kind": "deliverable",
+        "text": "Build a website",
+        "evidence": "Build a website.",
+        "reason": "Explicit.",
+    }])
+    p_404 = ModelAwareFakeProvider([ProviderNonRetryableError("PROVIDER_UNAVAILABLE"), valid])
+    result = await _analyze_with_provider(
+        request,
+        p_404,
+        primary_model="deprecated-model",
+        fallback_model="fallback-model",
+    )
+    assert len(result.requirements.confirmed) == 1
+    assert [c["model"] for c in p_404.calls] == ["deprecated-model", "fallback-model"]
+
+    p_401 = ModelAwareFakeProvider([ProviderAuthenticationError("PROVIDER_UNAVAILABLE"), valid])
+    with pytest.raises(ProviderAuthenticationError):
+        await _analyze_with_provider(
+            request,
+            p_401,
+            primary_model="primary-model",
+            fallback_model="fallback-model",
+        )
+    assert len(p_401.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_shared_deadline_prevents_retry_when_time_budget_is_exhausted():
+    request = "Build a website."
+    provider = ModelAwareFakeProvider([
+        ProviderError("PROVIDER_UNAVAILABLE"),
+        extraction(confirmed=[]),
+    ])
+    with pytest.raises(ProviderError) as exc:
+        await _analyze_with_provider(
+            request,
+            provider,
+            primary_model="primary-model",
+            fallback_model="fallback-model",
+            timeout_seconds=0.5,
+        )
+    assert exc.value.code == "PROVIDER_UNAVAILABLE"
+    assert len(provider.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_provider_double_503_stops_after_two_calls_without_third_attempt():
+    request = "Build a website."
+    provider = ModelAwareFakeProvider([
+        ProviderError("PROVIDER_UNAVAILABLE"),
+        ProviderError("PROVIDER_UNAVAILABLE"),
+        extraction(confirmed=[]),
+    ])
+    with pytest.raises(ProviderError) as exc:
+        await _analyze_with_provider(
+            request,
+            provider,
+            primary_model="primary-model",
+            fallback_model="fallback-model",
+        )
+    assert exc.value.code == "PROVIDER_UNAVAILABLE"
+    assert len(provider.calls) == 2
+
+
+def test_unclear_needs_confirmation_metalanguage_is_accepted_but_confirmed_stays_strict():
+    request = "Milestones are not defined yet."
+    result = normalize_extraction(
+        extraction(unclear=[{
+            "category": "timeline",
+            "kind": "decision",
+            "text": "Milestones need confirmation as they are not defined yet.",
+            "evidence": request,
+            "reason": "Milestones are undecided.",
+        }]),
+        request,
+    )
+    assert len(result.requirements.unclear) == 1
+
+    with pytest.raises(ContractValidationError):
+        normalize_extraction(
+            extraction(confirmed=[{
+                "category": "timeline",
+                "kind": "decision",
+                "text": "Milestones need confirmation as they are not defined yet.",
+                "evidence": request,
+                "reason": "Should not confirm an undecided item with extra wording.",
+            }]),
+            request,
+        )
