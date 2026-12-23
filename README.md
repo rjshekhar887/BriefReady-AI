@@ -1,10 +1,80 @@
 # BriefReady AI
 
-CodeUnited India 2026, Round 2 · [MIT](LICENSE)
+**Clarity before you build.**  
+CodeUnited India 2026 · Round 2 · [MIT License](LICENSE)
 
-BriefReady turns a client's informal message into confirmed, unclear and missing requirements, a structured project brief, an actionable checklist and prioritized questions. Confirmed and unclear items carry exact source evidence. The React UI supports editing and copying the outputs.
+BriefReady AI converts informal client requests into an evidence-grounded project brief, actionable deliverables and prioritized clarification questions. It separates confirmed commitments from unclear or missing decisions instead of silently inventing scope.
 
-**Release status.** All four member contributions and the complex-request reliability & security fixes are complete and verified against the [frozen v1 contract](contracts/README.md) (`218` backend tests passing, `1` opt-in live test skipped; `33` frontend tests, TypeScript check, and production build passing). Live end-to-end verification succeeded across `100`–`10,000` character inputs using `gemini-3.1-flash-lite`. Public Render/Vercel deployment URLs will be added once hosting is provisioned. A successful health check alone cannot certify a deployment.
+## Live demo
+
+| Resource | URL |
+| --- | --- |
+| **Launch BriefReady AI** | [brief-ready-ai-eight.vercel.app](https://brief-ready-ai-eight.vercel.app/) |
+| Backend API | [briefready-api-hkxg.onrender.com](https://briefready-api-hkxg.onrender.com) |
+| Health / readiness | [Health](https://briefready-api-hkxg.onrender.com/health) · [Readiness](https://briefready-api-hkxg.onrender.com/ready) |
+| Interactive API documentation | [Swagger UI](https://briefready-api-hkxg.onrender.com/docs) |
+| Release checks | [GitHub Actions](https://github.com/rjshekhar887/BriefReady-AI/actions/runs/51384770559) |
+
+The deployed application uses Vercel (frontend) and Render (backend). The tested application release is commit [ba6f95d](https://github.com/rjshekhar887/BriefReady-AI/commit/ba6f95d639a46da508a8c71bc7b964a4bd6d8014). The free backend may take longer to wake after inactivity; if the first analysis times out, wait for the health endpoint to respond and retry. Use synthetic requests rather than confidential client data.
+
+## Problem and solution
+
+Informal messages often leave scope, budgets, deadlines, responsibilities and acceptance criteria ambiguous. Starting work without resolving those gaps can cause rework and disputes. BriefReady helps freelancers, developers, agencies and project managers review commitments before implementation. It is a decision-support tool, not a replacement for client approval.
+
+## What the MVP does
+
+- Preserves the original client message, including wording and line breaks.
+- Classifies requirements as confirmed, unclear or missing, with exact quoted source evidence for confirmed and unclear items.
+- Generates a structured 14-section brief, a deliverables checklist and prioritized clarification questions.
+- Preserves explicit exclusions and separates undecided features from confirmed commitments.
+- Supports editing the brief, checklist and question drafts and copying a complete review as Markdown.
+- Validates structured model output and enforces bounded retries, a shared timeout and optional fallback model.
+- Accepts nonblank requests up to 10,000 characters. No account or database is required for the MVP; it does not store request history on the backend.
+
+## Try it in two minutes
+
+1. Open the [live application](https://brief-ready-ai-eight.vercel.app/).
+2. Paste the following sample, or use one of the built-in examples.
+3. Click **Analyze request**, review the source evidence and open the Project brief, Deliverables and Clarifications tabs.
+4. Edit the generated drafts as needed, then select **Copy complete review**.
+
+```text
+Build a modern college event management website using React and FastAPI with PostgreSQL.
+
+Students should be able to register for events, view schedules, and receive confirmation emails. Administrators should be able to manage events and export participant lists.
+
+Our maximum budget is ₹50,000, and the project must be delivered by January 30, 2027. We will provide the college logo and event information.
+
+Do not include online payments, live video streaming, or native mobile applications.
+
+We might need QR-based attendance tracking, but that has not been finalized.
+```
+
+Expected: explicit features, technology, budget, deadline and responsibilities remain confirmed; online payments, live streaming and native apps are exclusions; QR-based attendance stays unclear. Hosting is not specified. The team successfully analyzed this exact 570-character request through the public production application on December 23, 2026. Wording and item counts can vary across live model responses.
+
+## Release verification
+
+| Check | Result |
+| --- | --- |
+| Backend pytest (GitHub Actions) | 234 passed, 1 opt-in live smoke test skipped |
+| Frontend Vitest | 33 passed (4 test files) |
+| Python dependency and compilation checks | Passed |
+| TypeScript and Vite build | Passed |
+| Frozen v1 API contract | Covered by passing backend suite |
+| Live provider tests (team report) | Successful inputs from 100 to 9,938 characters; 10,001 rejected before provider call |
+| Original failing 570-character request | Previous 5/5 successes; latest local run 4/5 successes, one upstream timeout; production analysis succeeded |
+
+All four release workflows passed: [fix PR #7](https://github.com/rjshekhar887/BriefReady-AI/actions/runs/51384141312), [develop post-merge](https://github.com/rjshekhar887/BriefReady-AI/actions/runs/51384360097), [release PR #8](https://github.com/rjshekhar887/BriefReady-AI/actions/runs/51384550228), and [main post-merge](https://github.com/rjshekhar887/BriefReady-AI/actions/runs/51384770559). Automated CI uses controlled provider fixtures; live provider results are separate and are not a guarantee against future upstream outages.
+
+## Tech stack
+
+| Layer | Technology |
+| --- | --- |
+| Frontend | React, TypeScript, Vite, Tailwind CSS |
+| Backend | Python, FastAPI, Pydantic, HTTPX |
+| AI | Gemini via an OpenAI-compatible API; primary and configurable fallback |
+| Verification | pytest, Vitest, React Testing Library, frozen OpenAPI contract, GitHub Actions |
+| Hosting | Vercel and Render |
 
 ## Architecture and ownership
 
@@ -21,13 +91,13 @@ Use separate feature branches from `develop` and reviewed PRs back to it. See [A
 
 ## Local backend
 
-From a clean checkout with Python 3.11+ and the integration branch selected, run the following in a shell.
+From a clean checkout of the `main` branch with Python 3.11+ (and Node 22 for frontend), run the following in a shell. For development use a feature branch from `develop`.
 
 ```sh
 python -m venv .venv
 source .venv/bin/activate  # Windows PowerShell uses .venv\Scripts\Activate.ps1
 python -m pip install -r backend/requirements-dev.txt
-# For local configuration only, copy .env.example to .env if absent.
+# Copy .env.example to .env if absent and fill in real provider settings before live analysis.
 cd backend
 python -m pytest -q
 python -m pytest tests/integration -q
@@ -106,14 +176,19 @@ Run `python -m pytest tests/integration -k demo_scenarios` from backend for cont
 
 ## Render and Vercel
 
-After reviewed integration, select the tested release revision and use [render.yaml](render.yaml) or create a Python web service with working directory `backend`. The blueprint uses Python 3.12.12, builds with `python -m pip install -r requirements.txt`, starts with `python -m uvicorn app.main:app --host 0.0.0.0 --port $PORT --no-access-log`, sets `LLM_TIMEOUT_SECONDS=60`, and checks `/health`. Enter provider settings (`LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL=gemini-3.1-flash-lite`) and exact deployed frontend origins (`CORS_ORIGINS`) in Render's environment panel. Use the secret store for the key. Automatic deploys are disabled.
+The live deployment links are listed above. To reproduce the deployment, select a reviewed release revision and use [render.yaml](render.yaml) or create a Python web service with working directory `backend`. The blueprint uses Python 3.12.12, builds with `python -m pip install -r requirements.txt`, starts with `python -m uvicorn app.main:app --host 0.0.0.0 --port $PORT --no-access-log`, sets `LLM_TIMEOUT_SECONDS=60`, and checks `/health`. Enter provider settings in Render's environment panel: `LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/`, `LLM_API_KEY` (your private key), `LLM_MODEL=gemini-3.1-flash-lite`, `LLM_FALLBACK_MODEL=gemini-3.5-flash-lite`, and `CORS_ORIGINS=https://brief-ready-ai-eight.vercel.app` for the current production frontend. For another deployment, substitute its exact frontend origin. Use the secret store for the key. Automatic deploys are disabled.
 
-Build the Vite frontend on Vercel from `frontend` with `npm run build` and output `dist`. Set `VITE_API_BASE_URL` (HTTPS backend origin without `/api/v1`) and `VITE_API_TIMEOUT_MS=75000` before building. Verify readiness, browser preflight, synthetic analysis, editing and copy before announcing a release. Never include provider credentials in browser builds, Git, logs or screenshots.
+Build the Vite frontend on Vercel from `frontend` with `npm run build` and output `dist`. Set `VITE_API_BASE_URL=https://briefready-api-hkxg.onrender.com` (or your own HTTPS backend origin without `/api/v1`) and `VITE_API_TIMEOUT_MS=75000` before building. Verify readiness, browser preflight, synthetic analysis, editing and copy before announcing a release. Never include provider credentials in browser builds, Git, logs or screenshots.
 
 ### Known limitations
 
 - **LLM extraction completeness:** For long multi-section requests, the model occasionally omits a single minor bullet while returning valid JSON with `finish_reason=stop` (non-deterministic summarization variance, not truncation).
 - **Per-process rate limiting:** Application-side rate limiting and concurrency guards operate per backend worker process using direct peer IP. Multi-instance production deployments should also enforce edge-level rate and body limits (Render/Cloudflare).
-- **Free-tier provider spikes:** Transient upstream HTTP `503` high-demand errors are surfaced cleanly as retryable `PROVIDER_UNAVAILABLE` responses.
+- **Provider and hosting availability:** Automatic fallback mitigates transient provider failures within the shared deadline, but both models may fail or time out. The free Render service also has cold starts; retry after it wakes up.
+- **Generated wording and coverage:** Clarification questions may occasionally be awkwardly worded, and empty or unsupported sections remain “To be confirmed.” Users should review and edit the output before relying on it.
 
 Before public exposure, set provider spend and concurrency caps, configure ingress body limits allowing for Unicode JSON escaping, and throttle abusive traffic at the hosting edge. CORS only constrains browsers. Disable body and authorization logging, avoid sensitive prompts and monitor error codes and latency. The backend stores no request history. Review the provider's retention policy before sending client data.
+
+## Future scope (not part of this Round 2 release)
+
+Potential extensions include richer exports, collaborative review, persistence and improved extraction completeness. These are future enhancements, not claimed production features.
