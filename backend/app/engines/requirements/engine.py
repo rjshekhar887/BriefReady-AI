@@ -245,6 +245,8 @@ async def _analyze_with_provider(
                     "and never splice words like 'Do not include B' from a list 'Do not include A, B, or C.'). "
                     "For multi-item exclusion lists, emit one kind='exclusion' item with the exact "
                     "full sentence as evidence, including negation, exclusions, or conflicting context. "
+                    "If a sentence follows a 'Heading:' prefix and you use any heading words in 'text', "
+                    "include the full 'Heading: ...' prefix verbatim in 'evidence'. "
                     "Keep text closely aligned with exact source words "
                     "(keep 'our team' rather than 'client team'), put conditional/optional items "
                     "('may', 'could', 'maybe', 'if') in 'unclear', and use kind='exclusion' for "
@@ -259,9 +261,14 @@ async def _analyze_with_provider(
                 validation_repairs_used += 1
                 retry_reason = "validation"
                 validation_feedback = _schema_validation_feedback(error)
-                logger.info("requirements_retry reason=schema_validation attempt=%d", attempt + 1)
+                logger.info("requirements_retry reason=schema_validation detail=%r attempt=%d", validation_feedback, attempt + 1)
                 continue
-            logger.warning("requirements_schema_failed errors=%d attempt=%d", len(error.errors()), attempt + 1)
+            logger.warning(
+                "requirements_schema_failed errors=%d detail=%r attempt=%d",
+                len(error.errors()),
+                _schema_validation_feedback(error),
+                attempt + 1,
+            )
             raise AppError("INVALID_MODEL_OUTPUT")
         except (KeyError, TypeError, ValueError):
             if has_budget and validation_repairs_used < 1 and can_retry_time:

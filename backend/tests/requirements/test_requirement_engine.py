@@ -1555,3 +1555,361 @@ def test_unclear_needs_confirmation_metalanguage_is_accepted_but_confirmed_stays
             }]),
             request,
         )
+
+
+def test_college_event_pronoun_we_and_finalization_do_not_false_fail():
+    request = (
+        "Build a modern college event management website using React and FastAPI with PostgreSQL.\n\n"
+        "Students should be able to register for events, view schedules, and receive confirmation emails. "
+        "Administrators should be able to manage events and export participant lists.\n\n"
+        "Our maximum budget is ₹50,000, and the project must be delivered by January 30, 2027. "
+        "We will provide the college logo and event information.\n\n"
+        "Do not include online payments, live video streaming, or native mobile applications.\n\n"
+        "We might need QR-based attendance tracking, but that has not been finalized."
+    )
+    result = normalize_extraction(
+        extraction(
+            confirmed=[
+                {
+                    "category": "responsibility",
+                    "kind": "decision",
+                    "text": "We will provide the college logo and event information",
+                    "evidence": "We will provide the college logo and event information.",
+                    "reason": "Explicit client asset responsibility.",
+                },
+                {
+                    "category": "scope",
+                    "kind": "exclusion",
+                    "text": "Do not include online payments, live video streaming, or native mobile applications.",
+                    "evidence": "Do not include online payments, live video streaming, or native mobile applications.",
+                    "reason": "Explicit exclusions.",
+                },
+            ],
+            unclear=[
+                {
+                    "category": "functionality",
+                    "kind": "decision",
+                    "text": "QR-based attendance tracking needs finalization",
+                    "evidence": "We might need QR-based attendance tracking, but that has not been finalized.",
+                    "reason": "Feature is conditional and not finalized.",
+                },
+                {
+                    "category": "functionality",
+                    "kind": "decision",
+                    "text": "QR-based attendance tracking needs to be confirmed as it has not been finalized yet",
+                    "evidence": "We might need QR-based attendance tracking, but that has not been finalized.",
+                    "reason": "Feature is conditional and not finalized.",
+                },
+            ],
+        ),
+        request,
+    )
+    assert len(result.requirements.confirmed) == 2
+    assert len(result.requirements.unclear) == 2
+
+    with pytest.raises(ContractValidationError):
+        normalize_extraction(
+            extraction(confirmed=[{
+                "category": "functionality",
+                "kind": "deliverable",
+                "text": "QR-based attendance tracking",
+                "evidence": "We might need QR-based attendance tracking, but that has not been finalized.",
+                "reason": "Must not confirm conditional QR tracking.",
+            }]),
+            request,
+        )
+
+
+def test_optional_field_preserved_in_confirmed_form_but_stripped_optional_rejected():
+    request = (
+        "Registered alumni can submit RSVP details including full name, "
+        "graduation year, and optional guest count."
+    )
+    ok = normalize_extraction(
+        extraction(confirmed=[{
+            "category": "functionality",
+            "kind": "deliverable",
+            "text": "Submit RSVP details including full name, graduation year, and optional guest count",
+            "evidence": request,
+            "reason": "Explicit RSVP form preserving optionality of guest count.",
+        }]),
+        request,
+    )
+    assert len(ok.requirements.confirmed) == 1
+
+    # Stripping "optional" from the field text MUST still be rejected.
+    with pytest.raises(ContractValidationError):
+        normalize_extraction(
+            extraction(confirmed=[{
+                "category": "functionality",
+                "kind": "deliverable",
+                "text": "Submit RSVP details including full name, graduation year, and guest count",
+                "evidence": request,
+                "reason": "Should fail because 'optional' was dropped.",
+            }]),
+            request,
+        )
+
+    # Modal conditional ("might") MUST still be rejected even if echoed.
+    modal_req = "Might include optional guest count."
+    with pytest.raises(ContractValidationError):
+        normalize_extraction(
+            extraction(confirmed=[{
+                "category": "functionality",
+                "kind": "deliverable",
+                "text": "Include optional guest count",
+                "evidence": modal_req,
+                "reason": "Should fail because 'might' is conditional.",
+            }]),
+            modal_req,
+        )
+
+
+def test_cross_clause_conditional_and_member_do_not_poison_unrelated_confirmations():
+    request = (
+        "Public Pages: Home, About, and Annual Events Calendar. "
+        "Maximum budget is INR 95000. "
+        "Committee members will gather updated copy and event imagery. "
+        "Do not include private member-to-member messaging. "
+        "The web application should handle missing optional event banner images gracefully. "
+        "Administrators want summary counts when a maximum attendee cap is set on an event."
+    )
+    result = normalize_extraction(
+        extraction(confirmed=[
+            {
+                "category": "scope",
+                "kind": "deliverable",
+                "text": "Public pages: Home, About, and Annual Events Calendar",
+                "evidence": "Public Pages: Home, About, and Annual Events Calendar.",
+                "reason": "Explicit page list.",
+            },
+            {
+                "category": "budget",
+                "kind": "constraint",
+                "text": "Maximum budget is INR 95000",
+                "evidence": "Maximum budget is INR 95000.",
+                "reason": "Explicit budget.",
+            },
+            {
+                "category": "content",
+                "kind": "decision",
+                "text": "Committee members will gather updated copy and event imagery",
+                "evidence": "Committee members will gather updated copy and event imagery.",
+                "reason": "Explicit content responsibility.",
+            },
+            {
+                "category": "scope",
+                "kind": "exclusion",
+                "text": "Do not include private member-to-member messaging",
+                "evidence": "Do not include private member-to-member messaging.",
+                "reason": "Explicit exclusion.",
+            },
+        ]),
+        request,
+    )
+    assert len(result.requirements.confirmed) == 4
+
+    # Real conflict on the excluded feature MUST still be rejected.
+    with pytest.raises(ContractValidationError):
+        normalize_extraction(
+            extraction(confirmed=[{
+                "category": "functionality",
+                "kind": "deliverable",
+                "text": "Include private member-to-member messaging",
+                "evidence": "Do not include private member-to-member messaging.",
+                "reason": "Must fail.",
+            }]),
+            request,
+        )
+
+
+def test_runtime_error_handling_if_clause_is_confirmed_but_scope_condition_rejected():
+    error_req = (
+        "If the email service temporarily fails, display a clear message "
+        "asking the attendee to save their confirmation reference."
+    )
+    result = normalize_extraction(
+        extraction(confirmed=[{
+            "category": "functionality",
+            "kind": "constraint",
+            "text": "If email service fails, display a message asking the attendee to save their confirmation reference",
+            "evidence": error_req,
+            "reason": "Explicit deterministic error-handling requirement.",
+        }]),
+        error_req,
+    )
+    assert len(result.requirements.confirmed) == 1
+
+    scope_cond = "If the client approves the budget, add online payments."
+    with pytest.raises(ContractValidationError):
+        normalize_extraction(
+            extraction(confirmed=[{
+                "category": "functionality",
+                "kind": "deliverable",
+                "text": "Add online payments",
+                "evidence": scope_cond,
+                "reason": "Must fail because approval condition is unresolved.",
+            }]),
+            scope_cond,
+        )
+
+    time_cond = "If time permits, add dark mode."
+    with pytest.raises(ContractValidationError):
+        normalize_extraction(
+            extraction(confirmed=[{
+                "category": "design",
+                "kind": "deliverable",
+                "text": "Add dark mode",
+                "evidence": time_cond,
+                "reason": "Must fail because time-permits is conditional.",
+            }]),
+            time_cond,
+        )
+
+
+def test_passive_voice_explicitly_excluded_is_accepted():
+    request = (
+        "Historical alumni data import from legacy Excel spreadsheets is "
+        "explicitly excluded from this initial phase."
+    )
+    result = normalize_extraction(
+        extraction(confirmed=[{
+            "category": "scope",
+            "kind": "exclusion",
+            "text": request,
+            "evidence": request,
+            "reason": "Explicit passive-voice exclusion.",
+        }]),
+        request,
+    )
+    assert result.requirements.confirmed[0].kind == "exclusion"
+
+
+def test_morphological_stems_and_grounded_abbreviations():
+    request = (
+        "We are building a web application using React. "
+        "After submitting an RSVP, send a confirmation email. "
+        "Include descriptive alternative text and administrator account bootstrap instructions."
+    )
+    result = normalize_extraction(
+        extraction(confirmed=[
+            {
+                "category": "technical",
+                "kind": "decision",
+                "text": "The application will be built using React",
+                "evidence": "We are building a web application using React.",
+                "reason": "Verb tense matches 'building'.",
+            },
+            {
+                "category": "functionality",
+                "kind": "deliverable",
+                "text": "Send a confirmation email after RSVP submission",
+                "evidence": "After submitting an RSVP, send a confirmation email.",
+                "reason": "Nominalization matches 'submitting'.",
+            },
+            {
+                "category": "technical",
+                "kind": "constraint",
+                "text": "Descriptive alt text and admin account bootstrap instructions",
+                "evidence": "Include descriptive alternative text and administrator account bootstrap instructions.",
+                "reason": "Abbreviations strictly match full words in evidence.",
+            },
+        ]),
+        request,
+    )
+    assert len(result.requirements.confirmed) == 3
+
+    # Unbacked abbreviation MUST still be rejected.
+    with pytest.raises(ContractValidationError):
+        normalize_extraction(
+            extraction(confirmed=[{
+                "category": "technical",
+                "kind": "constraint",
+                "text": "Include an admin dashboard",
+                "evidence": "Build a bakery website.",
+                "reason": "No administrator in evidence.",
+            }]),
+            "Build a bakery website.",
+        )
+
+
+def test_avoid_unnecessary_does_not_bleed_across_coordinate_clause():
+    request = (
+        "Visitors can browse upcoming reunions filtered by event category. "
+        "Public pages should avoid loading unnecessary large media assets on initial render, "
+        "and event search filters should remain responsive when browsing archived events."
+    )
+    result = normalize_extraction(
+        extraction(confirmed=[{
+            "category": "functionality",
+            "kind": "deliverable",
+            "text": "Visitors can browse upcoming reunions filtered by event category",
+            "evidence": "Visitors can browse upcoming reunions filtered by event category.",
+            "reason": "Explicit browsing requirement.",
+        }]),
+        request,
+    )
+    assert len(result.requirements.confirmed) == 1
+
+
+def test_when_runtime_rule_preserved_in_confirmed_but_dropped_or_approval_rejected():
+    request = (
+        "Administrators want summary counts showing remaining seat capacity "
+        "when a maximum attendee cap is set on an event."
+    )
+    ok = normalize_extraction(
+        extraction(confirmed=[{
+            "category": "functionality",
+            "kind": "deliverable",
+            "text": request,
+            "evidence": request,
+            "reason": "Exact verbatim runtime rule.",
+        }]),
+        request,
+    )
+    assert len(ok.requirements.confirmed) == 1
+
+    # Dropping the "when ..." qualifier MUST still fail.
+    with pytest.raises(ContractValidationError):
+        normalize_extraction(
+            extraction(confirmed=[{
+                "category": "functionality",
+                "kind": "deliverable",
+                "text": "Administrators want summary counts showing remaining seat capacity",
+                "evidence": request,
+                "reason": "Dropped 'when' qualifier.",
+            }]),
+            request,
+        )
+
+    # Approval condition with "when" MUST still fail.
+    approval_req = "Add payment processing when the client approves the budget."
+    with pytest.raises(ContractValidationError):
+        normalize_extraction(
+            extraction(confirmed=[{
+                "category": "functionality",
+                "kind": "deliverable",
+                "text": approval_req,
+                "evidence": approval_req,
+                "reason": "Approval condition cannot be confirmed.",
+            }]),
+            approval_req,
+        )
+
+
+def test_committee_directory_does_not_collide_with_optional_committee_note():
+    request = (
+        "Public Pages: Home, About, Committee Directory, and Contact Us. "
+        "The organizing committee optionally tracks student volunteer shifts during flagship events."
+    )
+    result = normalize_extraction(
+        extraction(confirmed=[{
+            "category": "scope",
+            "kind": "deliverable",
+            "text": "Public Pages: Home, About, Committee Directory, and Contact Us",
+            "evidence": "Public Pages: Home, About, Committee Directory, and Contact Us.",
+            "reason": "Explicit page list.",
+        }]),
+        request,
+    )
+    assert len(result.requirements.confirmed) == 1

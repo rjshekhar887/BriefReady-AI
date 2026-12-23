@@ -51,7 +51,8 @@ _NONCONTENT_WORDS = {
     "counts", "actually", "instead", "rather", "change", "changed", "update",
     "updated", "correction", "all", "any", "some", "other", "more", "less",
     "than", "up", "out", "outside", "scope", "part", "project", "only", "also",
-    "then", "there", "here", "not", "after",
+    "then", "there", "here", "not", "after", "yet",
+    "we", "our", "us", "you", "your", "they", "them", "my", "me",
 }
 _CONFLICT_METALANGUAGE_WORDS = {
     "both", "contradict", "contradictory", "contradiction", "contradicts",
@@ -197,6 +198,11 @@ def verify_semantic_support(
         # while still rejecting unsupported date claims on vague text like "ASAP".
         if "date" in required_tokens and _CONTAINS_CALENDAR_DATE.search(evidence_lower):
             required_tokens.discard("date")
+        # Allow faithful abbreviations only when the expanded word is literally in evidence.
+        if "admin" in required_tokens and re.search(r"\badministrators?\b", evidence_lower):
+            required_tokens.discard("admin")
+        if "alt" in required_tokens and re.search(r"\balternative\b", evidence_lower):
+            required_tokens.discard("alt")
         if required_tokens and not required_tokens <= evidence_tokens:
             raise ContractValidationError(
                 "Evidence does not semantically support the requirement text"
@@ -257,6 +263,14 @@ def verify_semantic_support(
     conditional_contexts = [
         clause for clause in related_clauses
         if _has_local_cue(clause, target_tokens, _CONDITIONAL_CUE)
+        and _clause_conflicts_with_item(
+            clause,
+            evidence_lower,
+            text_lower,
+            text_tokens,
+            target_tokens,
+            cue_pattern=_CONDITIONAL_CUE,
+        )
     ]
     positive_contexts = [
         clause for clause in related_clauses
@@ -280,7 +294,14 @@ def verify_semantic_support(
             raise ContractValidationError(
                 "A positive confirmation conflicts with a locally negated source feature"
             )
-        if conditional_contexts:
+        unmatched_conditional = [
+            clause for clause in conditional_contexts
+            if not (
+                _optional_modifier_preserved_in_text(clause, text_lower, target_tokens)
+                or _when_qualifier_preserved_in_text(clause, text_lower, target_tokens)
+            )
+        ]
+        if unmatched_conditional:
             raise ContractValidationError(
                 "A conditional or optional feature cannot be confirmed"
             )
@@ -329,6 +350,7 @@ def _stem(token: str) -> str:
     irregular = {
         "adding": "add",
         "building": "build",
+        "built": "build",
         "collecting": "collect",
         "confirming": "confirm",
         "confirmed": "confirm",
@@ -342,6 +364,7 @@ def _stem(token: str) -> str:
         "displaying": "display",
         "editing": "edit",
         "filtering": "filter",
+        "finalization": "finalize",
         "finalized": "finalize",
         "finalizing": "finalize",
         "including": "include",
@@ -355,6 +378,10 @@ def _stem(token: str) -> str:
         "required": "require",
         "specified": "specify",
         "specifying": "specify",
+        "submission": "submit",
+        "submissions": "submit",
+        "submitted": "submit",
+        "submitting": "submit",
         "supplying": "supply",
         "supporting": "support",
         "targeted": "target",
@@ -498,6 +525,13 @@ def _local_cues(
             continue
         if (
             cue_pattern is _CONDITIONAL_CUE
+            and cue.group().lower() == "if"
+            and cue.start() == 0
+            and _is_error_handling_if_clause(normalized_clause)
+        ):
+            continue
+        if (
+            cue_pattern is _CONDITIONAL_CUE
             and cue.group().lower() == "may"
             and re.match(
                 r"\s+(?:\d{1,2}\s+)?(?:19|20)\d{2}\b",
@@ -522,12 +556,25 @@ def _cue_affects_target(
     )
     if direction in ("prefix", "both") and cue.end() <= target.start():
         gap = normalized_clause[cue.end():target.start()]
+        # "unnecessary" is an attributive adjective, not a clause-wide negator across commas.
+        if cue_pattern is _NEGATION_CUE and cue.group().lower() == "unnecessary" and "," in gap:
+            return False
         if _cue_is_near_feature(
             gap,
             target_tokens,
             True,
             cue.group().lower(),
         ):
+            # Do not let a prefix negation ("avoid ...") bleed across ", and <new subject> <modal/verb>"
+            if (
+                cue_pattern is _NEGATION_CUE
+                and ", and " in gap
+                and re.match(
+                    r"[^,.;]*\b(?:should|must|will|can|could|shall|needs?\s+to|remains?|stays?|keeps?|is|are)\b",
+                    normalized_clause[target.end():],
+                )
+            ):
+                return False
             return True
     if direction in ("suffix", "both") and target.end() <= cue.start():
         gap = normalized_clause[target.end():cue.start()]
@@ -546,8 +593,33 @@ def _cue_affects_target(
     )
 
 
+_RUNTIME_FAULT_CUE = re.compile(
+    r"\b(?:fails?|failing|failure|unavailable|offline|unreachable|"
+    r"times?\s+out|timeout|errors?|invalid|malformed|empty|not\s+found|"
+    r"404|500|502|503|504)\b",
+    re.IGNORECASE,
+)
+_SCOPE_CONDITION_CUE = re.compile(
+    r"\b(?:approv\w*|budget|allow\w*|permit\w*|prefer\w*|want\w*|need\w*|"
+    r"decid\w*|finaliz\w*|time\s+permits?|later|future|phase|optional\w*)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_error_handling_if_clause(normalized_clause: str) -> bool:
+    """Return True for deterministic runtime error-handling clauses ('If X fails, show Y')."""
+    if not normalized_clause.startswith("if "):
+        return False
+    condition = normalized_clause.split(",", maxsplit=1)[0]
+    if _SCOPE_CONDITION_CUE.search(condition):
+        return False
+    return bool(_RUNTIME_FAULT_CUE.search(condition))
+
+
 def _cue_direction(cue: str, conditional: bool = False) -> str:
     if conditional and cue in {"if", "unless", "when"}:
+        return "both"
+    if not conditional and cue in {"excluded", "unnecessary"}:
         return "both"
     if cue.startswith((
         "no", "never", "without", "exclude", "avoid", "except", "do not",
@@ -657,6 +729,74 @@ _UNDECIDED_STATUS_PATTERN = re.compile(
 )
 
 
+_OPTIONAL_ONLY_CUE = re.compile(r"\boptional(?:ly)?\b", re.IGNORECASE)
+_NON_OPTIONAL_CONDITIONAL_CUE = re.compile(
+    r"\b(?:maybe|perhaps|possibly|potentially|could|might|may|if|unless|when|"
+    r"depending\s+on|subject\s+to|future|later|consider|suggest(?:s|ed)?|"
+    r"propos(?:e|ed)|only\s+if)\b",
+    re.IGNORECASE,
+)
+
+
+_NON_WHEN_CONDITIONAL_CUE = re.compile(
+    r"\b(?:maybe|perhaps|possibly|potentially|optional(?:ly)?|could|might|may|"
+    r"if|unless|depending\s+on|subject\s+to|future|later|consider|"
+    r"suggest(?:s|ed)?|propos(?:e|ed)|only\s+if)\b",
+    re.IGNORECASE,
+)
+
+
+def _when_qualifier_preserved_in_text(
+    source_clause: str,
+    text_lower: str,
+    target_tokens: set[str],
+) -> bool:
+    """Allow confirmed runtime rules with 'when <data/state condition>' preserved verbatim.
+
+    Rejects approval/budget/time conditions and rejects dropping the 'when' clause.
+    """
+    normalized = _normalize_apostrophes(source_clause).lower()
+    if _has_local_cue(source_clause, target_tokens, _NON_WHEN_CONDITIONAL_CUE):
+        return False
+    when_match = re.search(r"\bwhen\s+(.+)$", normalized)
+    if not when_match:
+        return False
+    when_tail = when_match.group(1)
+    if _SCOPE_CONDITION_CUE.search(when_tail):
+        return False
+    if "when " not in text_lower:
+        return False
+    when_text_match = re.search(r"\bwhen\s+(.+)$", text_lower)
+    if not when_text_match:
+        return False
+    tail_tokens = _content_tokens(when_tail)
+    return bool(tail_tokens) and tail_tokens <= _content_tokens(when_text_match.group(1))
+
+
+def _optional_modifier_preserved_in_text(
+    source_clause: str,
+    text_lower: str,
+    target_tokens: set[str],
+) -> bool:
+    """Allow confirmed items that explicitly preserve 'optional' on the same field.
+
+    Never allows modal/conditional cues (if, might, maybe, could, unless, etc.)
+    or stripping 'optional' from a field to make it look mandatory.
+    """
+    if _has_local_cue(source_clause, target_tokens, _NON_OPTIONAL_CONDITIONAL_CUE):
+        return False
+    optional_in_source = {
+        token for token in target_tokens
+        if _has_local_cue(source_clause, {token}, _OPTIONAL_ONLY_CUE)
+    }
+    if not optional_in_source:
+        return False
+    return all(
+        _has_local_cue(text_lower, {token}, _OPTIONAL_ONLY_CUE)
+        for token in optional_in_source
+    )
+
+
 def _negated_tokens_match_text(
     source_clause: str,
     text_lower: str,
@@ -761,12 +901,14 @@ _CONTAINS_CALENDAR_DATE = re.compile(
     re.IGNORECASE,
 )
 _GENERIC_MODIFIER_TOKENS = {
-    "access", "account", "article", "basic", "browser", "client", "code",
-    "content", "copy", "custom", "data", "desktop", "detail", "email", "error",
-    "file", "form", "host", "item", "link", "local", "mobile", "module",
-    "native", "offline", "online", "page", "payment", "plan", "private",
+    "access", "account", "article", "basic", "browser", "clear", "client",
+    "code", "committee", "content", "copy", "custom", "data", "desktop",
+    "detail", "display", "email", "error", "event", "file", "form", "host",
+    "item", "link", "local", "maximum", "member", "mobile", "module", "native",
+    "offline", "online", "organization", "page", "payment", "plan", "private",
     "project", "public", "role", "section", "service", "site", "spec",
-    "standard", "static", "support", "system", "text", "tier", "user", "web",
+    "standard", "static", "student", "submission", "support", "system",
+    "team", "text", "tier", "user", "visitor", "web",
 }
 
 
@@ -788,22 +930,23 @@ def _clause_conflicts_with_item(
     text_lower: str,
     text_tokens: set[str],
     target_tokens: set[str],
+    cue_pattern: re.Pattern[str] = _NEGATION_CUE,
 ) -> bool:
     """Distinguish real feature conflicts from incidental single-word collisions."""
     clause_lower = _normalize_apostrophes(clause).lower().strip(" ,:")
-    # If the negated clause overlaps the item's own quoted evidence, always check strictly.
+    # If the clause overlaps the item's own quoted evidence, always check strictly.
     if clause_lower and (clause_lower in evidence_lower or evidence_lower in clause_lower):
         return True
-    neg_tokens = {
+    cued_tokens = {
         tok for tok in target_tokens
-        if _has_local_cue(clause, {tok}, _NEGATION_CUE)
+        if _has_local_cue(clause, {tok}, cue_pattern)
     }
-    if not neg_tokens:
+    if not cued_tokens:
         return False
     # Single-feature requirements (e.g. "Implement login", "Include payments") stay strict.
     if len(text_tokens) <= 2:
         return True
-    for tok in neg_tokens:
+    for tok in cued_tokens:
         if tok not in _GENERIC_MODIFIER_TOKENS:
             return True
         if _bigrams_around(clause, tok) & _bigrams_around(text_lower, tok):
