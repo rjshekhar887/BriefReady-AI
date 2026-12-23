@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.core.errors import ContractValidationError
 from app.core.validation import validate_analysis
 from app.engines.requirements.evidence import (
+    expand_exclusion_evidence,
     verify_exact_evidence,
     verify_missing_evidence,
     verify_semantic_support,
@@ -54,20 +55,23 @@ def normalize_extraction(raw: dict, original_request: str) -> AnalysisResult:
 
     for group_name in ("confirmed", "unclear", "missing"):
         for item in getattr(parsed, group_name):
+            evidence = item.evidence
             if group_name == "missing":
-                verify_missing_evidence(item.evidence)
+                verify_missing_evidence(evidence)
             else:
-                verify_exact_evidence(original_request, item.evidence, item.kind)
+                if item.kind == "exclusion":
+                    evidence = expand_exclusion_evidence(original_request, evidence)
+                verify_exact_evidence(original_request, evidence, item.kind)
                 verify_semantic_support(
                     item.text,
-                    item.evidence or "",
+                    evidence or "",
                     item.kind,
                     group_name,
                     original_request,
                     item.category,
                 )
 
-            evidence_key = item.evidence
+            evidence_key = evidence
             duplicate_key = (
                 " ".join(item.text.lower().split()),
                 item.category,
@@ -83,7 +87,7 @@ def normalize_extraction(raw: dict, original_request: str) -> AnalysisResult:
                 category=item.category,
                 kind=item.kind,
                 text=item.text,
-                evidence=item.evidence,
+                evidence=evidence,
                 reason=item.reason,
             )
             normalized[group_name].append(requirement)

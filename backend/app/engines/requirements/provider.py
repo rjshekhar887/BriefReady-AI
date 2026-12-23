@@ -1,11 +1,16 @@
 """Asynchronous OpenAI-compatible LLM provider adapter."""
 
+import json
+import logging
+from time import monotonic
 from typing import Any, Protocol
 
 import httpx
 
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError, ProviderError
+
+logger = logging.getLogger(__name__)
 
 
 class StructuredOutputUnsupported(Exception):
@@ -14,6 +19,14 @@ class StructuredOutputUnsupported(Exception):
 
 class ProviderAuthenticationError(ProviderError):
     """Provider credentials were rejected; do not retry the request."""
+
+
+class ProviderRateLimitError(ProviderError):
+    """Provider rate limit reached; do not retry immediately."""
+
+
+class ProviderNonRetryableError(ProviderError):
+    """Provider configuration/model failure (e.g. HTTP 404); do not retry."""
 
 
 class ExtractionProvider(Protocol):
@@ -60,6 +73,7 @@ class OpenAICompatibleProvider:
             "Accept": "application/json",
         }
 
+        started = monotonic()
         try:
             if self._client is not None:
                 response = await self._client.post(
@@ -74,30 +88,118 @@ class OpenAICompatibleProvider:
                 ) as client:
                     response = await client.post(url, json=payload, headers=headers)
         except httpx.TimeoutException as exc:
+            logger.warning(
+                "provider_request_failed model=%s error=%s duration_ms=%.1f",
+                self.settings.llm_model,
+                type(exc).__name__,
+                (monotonic() - started) * 1000,
+            )
             raise ProviderError("PROVIDER_TIMEOUT") from exc
         except httpx.TransportError as exc:
+            logger.warning(
+                "provider_request_failed model=%s error=%s duration_ms=%.1f",
+                self.settings.llm_model,
+                type(exc).__name__,
+                (monotonic() - started) * 1000,
+            )
             raise ProviderError("PROVIDER_UNAVAILABLE") from exc
 
+        elapsed_ms = (monotonic() - started) * 1000
         if response.status_code == 408 or response.status_code == 504:
+            logger.warning(
+                "provider_http_error model=%s status=%d duration_ms=%.1f",
+                self.settings.llm_model,
+                response.status_code,
+                elapsed_ms,
+            )
             raise ProviderError("PROVIDER_TIMEOUT")
         if response.status_code == 429:
-            raise ProviderError("PROVIDER_UNAVAILABLE")
+            logger.warning(
+                "provider_http_error model=%s status=%d duration_ms=%.1f",
+                self.settings.llm_model,
+                response.status_code,
+                elapsed_ms,
+            )
+            raise ProviderRateLimitError("PROVIDER_UNAVAILABLE")
         if response.status_code in (401, 403):
+            logger.warning(
+                "provider_http_error model=%s status=%d duration_ms=%.1f",
+                self.settings.llm_model,
+                response.status_code,
+                elapsed_ms,
+            )
             raise ProviderAuthenticationError("PROVIDER_UNAVAILABLE")
+        if response.status_code == 404:
+            logger.warning(
+                "provider_http_error model=%s status=%d duration_ms=%.1f",
+                self.settings.llm_model,
+                response.status_code,
+                elapsed_ms,
+            )
+            raise ProviderNonRetryableError("PROVIDER_UNAVAILABLE")
         if response.status_code in (400, 422):
             if structured_output and _unsupported_response_format(response):
+                logger.info(
+                    "provider_structured_output_unsupported model=%s status=%d duration_ms=%.1f",
+                    self.settings.llm_model,
+                    response.status_code,
+                    elapsed_ms,
+                )
                 raise StructuredOutputUnsupported
+            logger.warning(
+                "provider_http_error model=%s status=%d duration_ms=%.1f",
+                self.settings.llm_model,
+                response.status_code,
+                elapsed_ms,
+            )
             raise AppError("INVALID_MODEL_OUTPUT")
         if response.status_code >= 500:
+            logger.warning(
+                "provider_http_error model=%s status=%d duration_ms=%.1f",
+                self.settings.llm_model,
+                response.status_code,
+                elapsed_ms,
+            )
             raise ProviderError("PROVIDER_UNAVAILABLE")
         if not 200 <= response.status_code < 300:
+            logger.warning(
+                "provider_http_error model=%s status=%d duration_ms=%.1f",
+                self.settings.llm_model,
+                response.status_code,
+                elapsed_ms,
+            )
             raise ProviderError("PROVIDER_UNAVAILABLE")
 
         try:
             provider_payload = response.json()
-            content = provider_payload["choices"][0]["message"]["content"]
+            choice = provider_payload["choices"][0]
+            content = choice["message"]["content"]
+            finish_reason = choice.get("finish_reason")
+            usage = provider_payload.get("usage") or {}
         except (KeyError, IndexError, TypeError, ValueError) as exc:
+            logger.warning(
+                "provider_payload_malformed model=%s duration_ms=%.1f",
+                self.settings.llm_model,
+                elapsed_ms,
+            )
             raise AppError("INVALID_MODEL_OUTPUT") from exc
+
+        logger.info(
+            "provider_request_ok model=%s status=%d duration_ms=%.1f finish_reason=%s prompt_tokens=%s completion_tokens=%s",
+            self.settings.llm_model,
+            response.status_code,
+            elapsed_ms,
+            finish_reason,
+            usage.get("prompt_tokens"),
+            usage.get("completion_tokens"),
+        )
+        if finish_reason == "length":
+            logger.warning(
+                "provider_output_truncated model=%s completion_tokens=%s",
+                self.settings.llm_model,
+                usage.get("completion_tokens"),
+            )
+            raise AppError("INVALID_MODEL_OUTPUT")
 
         if isinstance(content, list):
             content = "".join(
@@ -106,8 +208,6 @@ class OpenAICompatibleProvider:
             )
         if not isinstance(content, str):
             raise AppError("INVALID_MODEL_OUTPUT")
-
-        import json
 
         text = content.strip()
         if text.startswith("```"):
@@ -120,6 +220,12 @@ class OpenAICompatibleProvider:
         try:
             parsed = json.loads(text)
         except json.JSONDecodeError as exc:
+            logger.warning(
+                "provider_json_decode_failed model=%s finish_reason=%s content_len=%d",
+                self.settings.llm_model,
+                finish_reason,
+                len(text),
+            )
             raise AppError("INVALID_MODEL_OUTPUT") from exc
         if not isinstance(parsed, dict):
             raise AppError("INVALID_MODEL_OUTPUT")

@@ -19,6 +19,10 @@ class Settings(BaseSettings):
     llm_model: str = ""
     llm_timeout_seconds: float = Field(default=30, gt=0, le=300)
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    max_request_body_bytes: int = Field(default=262_144, ge=16_384, le=1_048_576)
+    rate_limit_requests: int = Field(default=15, ge=0, le=1000)
+    rate_limit_window_seconds: int = Field(default=60, ge=1, le=3600)
+    max_concurrent_analyses: int = Field(default=4, ge=1, le=64)
 
     @field_validator("llm_base_url")
     @classmethod

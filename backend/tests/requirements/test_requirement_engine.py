@@ -350,8 +350,10 @@ async def test_conditional_work_cannot_be_confirmed():
 
 
 @pytest.mark.asyncio
-async def test_missing_provider_configuration_is_explicit():
-    provider = OpenAICompatibleProvider(Settings())
+async def test_missing_provider_configuration_is_explicit(monkeypatch):
+    for var in ("LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL"):
+        monkeypatch.delenv(var, raising=False)
+    provider = OpenAICompatibleProvider(Settings(_env_file=None))
     with pytest.raises(ProviderError) as exc:
         await provider.extract_json("system", "user")
     assert exc.value.code == "PROVIDER_NOT_CONFIGURED"
@@ -800,3 +802,552 @@ async def test_authentication_failure_is_not_retried():
 
     assert exc.value.code == "PROVIDER_UNAVAILABLE"
     assert request_count == 1
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_failure_is_not_retried():
+    from app.engines.requirements.provider import ProviderRateLimitError
+
+    request_count = 0
+    settings = Settings(
+        llm_base_url="https://example.com/v1",
+        llm_api_key=SecretStr("test-key"),
+        llm_model="test-model",
+    )
+
+    def handle(request):
+        nonlocal request_count
+        request_count += 1
+        return httpx.Response(429, request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        provider = OpenAICompatibleProvider(settings, client)
+        with pytest.raises(ProviderRateLimitError) as exc:
+            await _analyze_with_provider("Build a website.", provider)
+
+    assert exc.value.code == "PROVIDER_UNAVAILABLE"
+    assert request_count == 1
+
+
+@pytest.mark.asyncio
+async def test_contradictory_page_count_metalanguage_is_accepted():
+    request = "Build a website with five pages. The final website must contain exactly eight pages."
+    provider = FakeProvider([extraction(
+        unclear=[{
+            "category": "scope",
+            "kind": "deliverable",
+            "text": "The website page count is contradictory, stating both five pages and eight pages.",
+            "evidence": request,
+            "reason": "Direct contradiction regarding page count.",
+        }],
+    )])
+    result = await _analyze_with_provider(request, provider)
+    assert len(result.requirements.unclear) == 1
+    assert provider.calls == 1
+
+
+@pytest.mark.asyncio
+async def test_exclusion_fragment_expands_to_enclosing_negated_sentence():
+    request = "Build a website. Do not include user login, online payments, or a database."
+    provider = FakeProvider([extraction(confirmed=[
+        {
+            "category": "scope",
+            "kind": "exclusion",
+            "text": "Do not include user login",
+            "evidence": "Do not include user login,",
+            "reason": "Excluded.",
+        },
+        {
+            "category": "scope",
+            "kind": "exclusion",
+            "text": "Do not include online payments",
+            "evidence": "online payments,",
+            "reason": "Excluded.",
+        },
+        {
+            "category": "scope",
+            "kind": "exclusion",
+            "text": "Do not include a database",
+            "evidence": "or a database.",
+            "reason": "Excluded.",
+        },
+    ])])
+    result = await _analyze_with_provider(request, provider)
+    assert provider.calls == 1
+    assert [r.evidence for r in result.requirements.confirmed] == [
+        "Do not include user login,",
+        "Do not include user login, online payments, or a database.",
+        "Do not include user login, online payments, or a database.",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_invalid_exclusion_in_positive_sentence_sends_static_repair_hint():
+    request = "Build a website. Include a database."
+    invalid = extraction(confirmed=[
+        {
+            "category": "functionality",
+            "kind": "exclusion",
+            "text": "Do not include a database",
+            "evidence": "Include a database.",
+            "reason": "Wrongly marked excluded.",
+        },
+    ])
+    valid = extraction(confirmed=[
+        {
+            "category": "functionality",
+            "kind": "deliverable",
+            "text": "Include a database",
+            "evidence": "Include a database.",
+            "reason": "Explicitly included.",
+        },
+    ])
+    provider = FakeProvider([invalid, valid])
+    result = await _analyze_with_provider(request, provider)
+    assert provider.calls == 2
+    assert "Exclusions must preserve their negative meaning" in provider.prompts[1]
+    assert result.requirements.confirmed[0].kind == "deliverable"
+
+
+def test_without_clause_does_not_bleed_negation_across_comma():
+    request = (
+        "Home and Contact pages with navigation. "
+        "All pages load without console errors, contact form validation catches blank emails, "
+        "and case study filters return accurate matches."
+    )
+    result = normalize_extraction(
+        extraction(confirmed=[
+            {
+                "category": "scope",
+                "kind": "deliverable",
+                "text": "Home and Contact pages with navigation",
+                "evidence": "Home and Contact pages with navigation.",
+                "reason": "Explicitly requested pages.",
+            },
+            {
+                "category": "functionality",
+                "kind": "deliverable",
+                "text": "Contact form validation catches blank emails",
+                "evidence": "contact form validation catches blank emails",
+                "reason": "Explicitly requested validation.",
+            },
+        ]),
+        request,
+    )
+    assert len(result.requirements.confirmed) == 2
+
+
+
+
+def test_four_item_exclusion_list_expands_without_swallowing_next_sentence():
+    request = (
+        "Build a studio website. "
+        "Do not include user authentication, online payments, a CMS, or a custom database. "
+        "Our budget is INR 65000."
+    )
+    result = normalize_extraction(
+        extraction(confirmed=[
+            {
+                "category": "scope",
+                "kind": "exclusion",
+                "text": "Do not include a custom database",
+                "evidence": "or a custom database.",
+                "reason": "Explicitly excluded.",
+            },
+            {
+                "category": "budget",
+                "kind": "constraint",
+                "text": "Our budget is INR 65000",
+                "evidence": "Our budget is INR 65000.",
+                "reason": "Explicit budget.",
+            },
+        ]),
+        request,
+    )
+    assert (
+        result.requirements.confirmed[0].evidence
+        == "Do not include user authentication, online payments, a CMS, or a custom database."
+    )
+    assert "65000" not in result.requirements.confirmed[0].evidence
+
+
+def test_undecided_status_phrase_is_not_treated_as_exclusion():
+    request = "Final brand colors and typography are not finalized yet. Milestones are not defined yet."
+    result = normalize_extraction(
+        extraction(unclear=[
+            {
+                "category": "design",
+                "kind": "decision",
+                "text": "Final brand colors and typography are not finalized yet",
+                "evidence": "Final brand colors and typography are not finalized yet.",
+                "reason": "Needs confirmation.",
+            },
+            {
+                "category": "timeline",
+                "kind": "decision",
+                "text": "Milestones are not defined yet",
+                "evidence": "Milestones are not defined yet.",
+                "reason": "Needs confirmation.",
+            },
+        ]),
+        request,
+    )
+    assert len(result.requirements.unclear) == 2
+
+
+def test_positive_deliverable_with_without_qualifier_is_accepted():
+    request = "Provide client-side filtering by sector without backend API calls or a database."
+    result = normalize_extraction(
+        extraction(confirmed=[{
+            "category": "functionality",
+            "kind": "deliverable",
+            "text": "Provide client-side filtering by sector without backend API calls or a database",
+            "evidence": request,
+            "reason": "Explicit requirement.",
+        }]),
+        request,
+    )
+    assert len(result.requirements.confirmed) == 1
+
+
+@pytest.mark.asyncio
+async def test_truncated_provider_output_fails_with_invalid_model_output():
+    settings = Settings(
+        llm_base_url="https://example.com/v1",
+        llm_api_key=SecretStr("test-key"),
+        llm_model="test-model",
+    )
+    transport = httpx.MockTransport(lambda request: httpx.Response(
+        200,
+        json={
+            "choices": [{
+                "finish_reason": "length",
+                "message": {"content": '{"confirmed": ['},
+            }],
+            "usage": {"prompt_tokens": 100, "completion_tokens": 8192},
+        },
+        request=request,
+    ))
+    async with httpx.AsyncClient(transport=transport) as client:
+        provider = OpenAICompatibleProvider(settings, client)
+        with pytest.raises(AppError) as exc:
+            await provider.extract_json("system", "user")
+    assert exc.value.code == "INVALID_MODEL_OUTPUT"
+
+
+@pytest.mark.asyncio
+async def test_model_not_found_404_is_not_retried():
+    from app.engines.requirements.provider import ProviderNonRetryableError
+
+    request_count = 0
+    settings = Settings(
+        llm_base_url="https://example.com/v1",
+        llm_api_key=SecretStr("test-key"),
+        llm_model="missing-model",
+    )
+
+    def handle(request):
+        nonlocal request_count
+        request_count += 1
+        return httpx.Response(404, json={"error": {"message": "not found"}}, request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        provider = OpenAICompatibleProvider(settings, client)
+        with pytest.raises(ProviderNonRetryableError) as exc:
+            await _analyze_with_provider("Build a website.", provider)
+    assert exc.value.code == "PROVIDER_UNAVAILABLE"
+    assert request_count == 1
+
+
+@pytest.mark.asyncio
+async def test_invalid_category_sends_targeted_schema_feedback():
+    request = "Include a concise README for handover."
+    invalid = extraction(confirmed=[{
+        "category": "documentation",
+        "kind": "deliverable",
+        "text": "Include a concise README for handover",
+        "evidence": request,
+        "reason": "Explicit requirement.",
+    }])
+    valid = extraction(confirmed=[{
+        "category": "other",
+        "kind": "deliverable",
+        "text": "Include a concise README for handover",
+        "evidence": request,
+        "reason": "Explicit requirement.",
+    }])
+    provider = FakeProvider([invalid, valid])
+    result = await _analyze_with_provider(request, provider)
+    assert provider.calls == 2
+    assert "confirmed.0.category" in provider.prompts[1]
+    assert "documentation" not in provider.prompts[1]
+    assert result.requirements.confirmed[0].category == "other"
+
+
+def test_module_heading_number_does_not_conflict_with_page_count():
+    request = (
+        "Module 1 (Public Marketing Pages): Home, About, and Contact pages.\n"
+        "Module 2 (Acceptance Criteria): All three pages load cleanly."
+    )
+    result = normalize_extraction(
+        extraction(confirmed=[
+            {
+                "category": "scope",
+                "kind": "deliverable",
+                "text": "Module 1 (Public Marketing Pages): Home, About, and Contact pages",
+                "evidence": "Module 1 (Public Marketing Pages): Home, About, and Contact pages.",
+                "reason": "Explicit scope.",
+            },
+            {
+                "category": "acceptance",
+                "kind": "constraint",
+                "text": "All three pages load cleanly",
+                "evidence": "All three pages load cleanly.",
+                "reason": "Explicit acceptance criteria.",
+            },
+        ]),
+        request,
+    )
+    assert len(result.requirements.confirmed) == 2
+
+
+
+
+def test_generic_modifier_words_do_not_create_false_cross_clause_conflicts():
+    request = (
+        "Brand Systems overview section. "
+        "Do not build an online editor or commenting system. "
+        "Avoid storing personal data in the browser, never embed secret API keys, "
+        "and configure standard security headers on the static host. "
+        "Display 24 project entries from static JSON files. "
+        "Do not include payment processing. "
+        "Milestones and payment schedule are not defined yet."
+    )
+    result = normalize_extraction(
+        extraction(
+            confirmed=[
+                {
+                    "category": "functionality",
+                    "kind": "deliverable",
+                    "text": "Display 24 project entries from static JSON files",
+                    "evidence": "Display 24 project entries from static JSON files.",
+                    "reason": "Explicit catalog requirement.",
+                },
+                {
+                    "category": "scope",
+                    "kind": "deliverable",
+                    "text": "Brand Systems overview section",
+                    "evidence": "Brand Systems overview section.",
+                    "reason": "Explicit service section.",
+                },
+            ],
+            unclear=[
+                {
+                    "category": "budget",
+                    "kind": "decision",
+                    "text": "Milestones and payment schedule are not defined yet",
+                    "evidence": "Milestones and payment schedule are not defined yet.",
+                    "reason": "Needs confirmation.",
+                },
+            ],
+        ),
+        request,
+    )
+    assert len(result.requirements.confirmed) == 2
+    assert len(result.requirements.unclear) == 1
+
+
+def test_stemmed_noncontent_verbs_do_not_fail_semantic_support():
+    request = (
+        "Collect full name and email. "
+        "The client will provide approved logos and copy."
+    )
+    result = normalize_extraction(
+        extraction(confirmed=[
+            {
+                "category": "functionality",
+                "kind": "deliverable",
+                "text": "Collecting full name and email",
+                "evidence": "Collect full name and email.",
+                "reason": "Explicit form requirement.",
+            },
+            {
+                "category": "responsibility",
+                "kind": "decision",
+                "text": "Client provides approved logos and copy",
+                "evidence": "The client will provide approved logos and copy.",
+                "reason": "Explicit responsibility.",
+            },
+        ]),
+        request,
+    )
+    assert len(result.requirements.confirmed) == 2
+
+
+
+def test_first_person_our_team_normalizes_safely_to_client_team():
+    request = "Our team will provide photography and copy."
+    result = normalize_extraction(
+        extraction(confirmed=[{
+            "category": "responsibility",
+            "kind": "decision",
+            "text": "Client team will provide photography and copy",
+            "evidence": "Our team will provide photography and copy.",
+            "reason": "Client explicitly assigned content responsibility.",
+        }]),
+        request,
+    )
+    assert len(result.requirements.confirmed) == 1
+
+
+def test_quantity_after_colon_does_not_conflict_with_page_count():
+    request = (
+        "All eight pages load cleanly.\n"
+        "Service Detail Pages: Each of the four core services requires an overview."
+    )
+    result = normalize_extraction(
+        extraction(confirmed=[
+            {
+                "category": "acceptance",
+                "kind": "constraint",
+                "text": "All eight pages load cleanly",
+                "evidence": "All eight pages load cleanly.",
+                "reason": "Explicit page count.",
+            },
+            {
+                "category": "functionality",
+                "kind": "deliverable",
+                "text": "Service Detail Pages: Each of the four core services requires an overview",
+                "evidence": "Service Detail Pages: Each of the four core services requires an overview.",
+                "reason": "Explicit service section count.",
+            },
+        ]),
+        request,
+    )
+    assert len(result.requirements.confirmed) == 2
+
+
+def test_http_404_page_does_not_conflict_with_page_count():
+    request = "Build a website with eight pages. Provide a friendly custom 404 page."
+    result = normalize_extraction(
+        extraction(confirmed=[
+            {
+                "category": "scope",
+                "kind": "deliverable",
+                "text": "Build a website with eight pages",
+                "evidence": "Build a website with eight pages.",
+                "reason": "Explicit page count.",
+            },
+            {
+                "category": "functionality",
+                "kind": "deliverable",
+                "text": "Provide a friendly custom 404 page",
+                "evidence": "Provide a friendly custom 404 page.",
+                "reason": "Explicit error page requirement.",
+            },
+        ]),
+        request,
+    )
+    assert len(result.requirements.confirmed) == 2
+
+
+def test_not_yet_confirmed_stays_in_single_clause_and_is_not_excluded():
+    request = (
+        "Design and staging review cycles should happen before launch, "
+        "though the exact number of revision rounds and reviewers is not yet confirmed."
+    )
+    result = normalize_extraction(
+        extraction(unclear=[{
+            "category": "other",
+            "kind": "decision",
+            "text": "Design and staging review cycles should happen before launch, though the exact number of revision rounds and reviewers is not yet confirmed",
+            "evidence": request,
+            "reason": "Revision rounds and reviewers need confirmation.",
+        }]),
+        request,
+    )
+    assert len(result.requirements.unclear) == 1
+
+
+def test_mobile_browser_support_does_not_conflict_with_mobile_native_app_exclusion():
+    request = (
+        "Do not include user registration, login, payment processing, or mobile native apps. "
+        "Browser Support: Target the latest two versions of Chrome, Edge, Firefox, and Safari on desktop and mobile."
+    )
+    result = normalize_extraction(
+        extraction(confirmed=[
+            {
+                "category": "scope",
+                "kind": "exclusion",
+                "text": "Do not include mobile native apps",
+                "evidence": "Do not include user registration, login, payment processing, or mobile native apps.",
+                "reason": "Explicitly excluded.",
+            },
+            {
+                "category": "technical",
+                "kind": "constraint",
+                "text": "Browser Support: Target the latest two versions of Chrome, Edge, Firefox, and Safari on desktop and mobile",
+                "evidence": "Browser Support: Target the latest two versions of Chrome, Edge, Firefox, and Safari on desktop and mobile.",
+                "reason": "Explicit browser compatibility target.",
+            },
+        ]),
+        request,
+    )
+    assert len(result.requirements.confirmed) == 2
+
+
+def test_real_mobile_native_app_conflict_is_still_rejected():
+    request = (
+        "Do not include mobile native apps. "
+        "Support mobile native apps on iOS and Android."
+    )
+    with pytest.raises(ContractValidationError):
+        normalize_extraction(
+            extraction(confirmed=[{
+                "category": "scope",
+                "kind": "deliverable",
+                "text": "Support mobile native apps on iOS and Android",
+                "evidence": "Support mobile native apps on iOS and Android.",
+                "reason": "Should fail because mobile native apps are excluded.",
+            }]),
+            request,
+        )
+
+
+def test_supporting_gerund_and_calendar_date_label_are_grounded():
+    request = (
+        "Target launch of 2027-04-30. "
+        "Blog Index & Article Layout: Support reading static Markdown articles."
+    )
+    result = normalize_extraction(
+        extraction(confirmed=[
+            {
+                "category": "timeline",
+                "kind": "constraint",
+                "text": "Target launch date is 2027-04-30",
+                "evidence": "Target launch of 2027-04-30.",
+                "reason": "Explicit ISO calendar date.",
+            },
+            {
+                "category": "functionality",
+                "kind": "deliverable",
+                "text": "Blog index and article layout supporting static Markdown",
+                "evidence": "Blog Index & Article Layout: Support reading static Markdown articles.",
+                "reason": "Explicit blog requirement.",
+            },
+        ]),
+        request,
+    )
+    assert len(result.requirements.confirmed) == 2
+
+    with pytest.raises(ContractValidationError):
+        normalize_extraction(
+            extraction(confirmed=[{
+                "category": "timeline",
+                "kind": "constraint",
+                "text": "Launch date is ASAP",
+                "evidence": "Complete it ASAP.",
+                "reason": "Should fail because ASAP is not a calendar date.",
+            }]),
+            "Complete it ASAP.",
+        )
