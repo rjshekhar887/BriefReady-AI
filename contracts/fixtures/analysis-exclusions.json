@@ -1,0 +1,25 @@
+{
+  "original_request": "Build a portfolio website. Do not include payments.",
+  "requirements": {
+    "confirmed": [
+      {
+        "id": "REQ-001",
+        "category": "scope",
+        "kind": "deliverable",
+        "text": "Build a portfolio website",
+        "evidence": "Build a portfolio website",
+        "reason": "Explicit request."
+      },
+      {
+        "id": "REQ-002",
+        "category": "constraint",
+        "kind": "exclusion",
+        "text": "Do not include payments",
+        "evidence": "Do not include payments",
+        "reason": "Explicit exclusion."
+      }
+    ],
+    "unclear": [],
+    "missing": []
+  }
+}

@@ -1,0 +1,73 @@
+{
+  "original_request": "Create a one-page portfolio using HTML and CSS. Client supplies all text and images. Budget is INR 5000. Deliver by 31 January 2027. Deploy to the client hosting. Acceptance: page loads and contact link opens email. No login.",
+  "requirements": {
+    "confirmed": [
+      {
+        "id": "REQ-001",
+        "category": "scope",
+        "kind": "deliverable",
+        "text": "Create a one-page portfolio",
+        "evidence": "Create a one-page portfolio",
+        "reason": "Explicitly stated."
+      },
+      {
+        "id": "REQ-002",
+        "category": "technical",
+        "kind": "constraint",
+        "text": "Use HTML and CSS",
+        "evidence": "using HTML and CSS",
+        "reason": "Explicitly stated."
+      },
+      {
+        "id": "REQ-003",
+        "category": "responsibility",
+        "kind": "constraint",
+        "text": "Client supplies all text and images",
+        "evidence": "Client supplies all text and images",
+        "reason": "Explicitly stated."
+      },
+      {
+        "id": "REQ-004",
+        "category": "budget",
+        "kind": "constraint",
+        "text": "Budget is INR 5000",
+        "evidence": "Budget is INR 5000",
+        "reason": "Explicitly stated."
+      },
+      {
+        "id": "REQ-005",
+        "category": "timeline",
+        "kind": "constraint",
+        "text": "Deliver by 31 January 2027",
+        "evidence": "Deliver by 31 January 2027",
+        "reason": "Explicitly stated."
+      },
+      {
+        "id": "REQ-006",
+        "category": "deployment",
+        "kind": "deliverable",
+        "text": "Deploy to the client hosting",
+        "evidence": "Deploy to the client hosting",
+        "reason": "Explicitly stated."
+      },
+      {
+        "id": "REQ-007",
+        "category": "acceptance",
+        "kind": "constraint",
+        "text": "Page loads and contact link opens email",
+        "evidence": "page loads and contact link opens email",
+        "reason": "Explicitly stated."
+      },
+      {
+        "id": "REQ-008",
+        "category": "constraint",
+        "kind": "exclusion",
+        "text": "No login",
+        "evidence": "No login",
+        "reason": "Explicitly stated."
+      }
+    ],
+    "unclear": [],
+    "missing": []
+  }
+}

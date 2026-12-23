@@ -1,0 +1,52 @@
+name: Integration checks
+on:
+  push:
+    branches: [develop, main]
+  pull_request:
+    branches: [develop, main]
+permissions:
+  contents: read
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m pip check
+      - run: python -m compileall -q app
+      - run: python -m pytest
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - name: Detect frontend
+        id: detect
+        working-directory: .
+        run: |
+          if test -f frontend/package.json; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Frontend pending. Skipping npm checks."
+          fi
+      - uses: actions/setup-node@v4
+        if: steps.detect.outputs.present == 'true'
+        with:
+          node-version: '22'
+      - name: Test, typecheck and build
+        if: steps.detect.outputs.present == 'true'
+        run: |
+          npm ci
+          npm run test
+          npm run typecheck
+          npm run build

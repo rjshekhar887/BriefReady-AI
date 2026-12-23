@@ -1,0 +1,26 @@
+{
+  "original_request": "Build a website with 5 pages. The website must have 8 pages.",
+  "requirements": {
+    "confirmed": [
+      {
+        "id": "REQ-001",
+        "category": "scope",
+        "kind": "deliverable",
+        "text": "Build a website",
+        "evidence": "Build a website",
+        "reason": "Explicit request."
+      }
+    ],
+    "unclear": [
+      {
+        "id": "REQ-002",
+        "category": "scope",
+        "kind": "decision",
+        "text": "Resolve conflicting page counts: 5 versus 8",
+        "evidence": "5 pages. The website must have 8 pages",
+        "reason": "Two incompatible counts are stated."
+      }
+    ],
+    "missing": []
+  }
+}

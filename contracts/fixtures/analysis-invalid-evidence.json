@@ -1,0 +1,99 @@
+{
+  "original_request": "Build a modern e-commerce website with a payment system and admin dashboard. Complete it ASAP.",
+  "requirements": {
+    "confirmed": [
+      {
+        "id": "REQ-001",
+        "category": "scope",
+        "kind": "deliverable",
+        "text": "Build an e-commerce website",
+        "evidence": "a made-up source",
+        "reason": "Explicitly requested."
+      },
+      {
+        "id": "REQ-002",
+        "category": "functionality",
+        "kind": "deliverable",
+        "text": "Implement a payment system",
+        "evidence": "payment system",
+        "reason": "Explicitly requested."
+      },
+      {
+        "id": "REQ-003",
+        "category": "functionality",
+        "kind": "deliverable",
+        "text": "Implement an admin dashboard",
+        "evidence": "admin dashboard",
+        "reason": "Explicitly requested."
+      }
+    ],
+    "unclear": [
+      {
+        "id": "REQ-004",
+        "category": "design",
+        "kind": "decision",
+        "text": "Define the modern visual style",
+        "evidence": "modern",
+        "reason": "The style is subjective and unspecified."
+      },
+      {
+        "id": "REQ-005",
+        "category": "timeline",
+        "kind": "decision",
+        "text": "Specify an exact delivery deadline",
+        "evidence": "ASAP",
+        "reason": "No concrete deadline is stated."
+      }
+    ],
+    "missing": [
+      {
+        "id": "REQ-006",
+        "category": "budget",
+        "kind": "decision",
+        "text": "Confirm project budget",
+        "evidence": null,
+        "reason": "The request does not specify this decision."
+      },
+      {
+        "id": "REQ-007",
+        "category": "scope",
+        "kind": "decision",
+        "text": "Confirm required pages",
+        "evidence": null,
+        "reason": "The request does not specify this decision."
+      },
+      {
+        "id": "REQ-008",
+        "category": "technical",
+        "kind": "decision",
+        "text": "Select payment gateway",
+        "evidence": null,
+        "reason": "The request does not specify this decision."
+      },
+      {
+        "id": "REQ-009",
+        "category": "functionality",
+        "kind": "decision",
+        "text": "Define dashboard functionality",
+        "evidence": null,
+        "reason": "The request does not specify this decision."
+      },
+      {
+        "id": "REQ-010",
+        "category": "responsibility",
+        "kind": "decision",
+        "text": "Confirm content responsibility",
+        "evidence": null,
+        "reason": "The request does not specify this decision."
+      },
+      {
+        "id": "REQ-011",
+        "category": "acceptance",
+        "kind": "decision",
+        "text": "Define acceptance criteria",
+        "evidence": null,
+        "reason": "The request does not specify this decision."
+      }
+    ]
+  }
+}
