@@ -53,6 +53,11 @@ _NONCONTENT_WORDS = {
     "than", "up", "out", "outside", "scope", "part", "project", "only", "also",
     "then", "there", "here", "not", "after",
 }
+_CONFLICT_METALANGUAGE_WORDS = {
+    "both", "contradict", "contradictory", "contradiction", "contradicts",
+    "inconsistent", "stating", "state", "stated", "uncertain", "unclear",
+    "unresolved", "vs", "discrepancy",
+}
 _BRIDGE_WORDS = _NONCONTENT_WORDS | {
     "account", "feature", "features", "functionality", "application", "for",
     "their", "personal",
@@ -62,7 +67,7 @@ _NEGATION_CUE = re.compile(
     r"do\s+not|does\s+not|did\s+not|must\s+not|should\s+not|is\s+not|are\s+not|"
     r"was\s+not|were\s+not|can\s+not|cannot|"
     r"don['’]t|doesn['’]t|didn['’]t|mustn['’]t|shouldn['’]t|can['’]t|"
-    r"no|never|without|exclude|excluding|excluded|avoid|unnecessary|"
+    r"no|never|without|exclude|excluding|excluded|avoid|unnecessary|rather\s+than|"
     r"not\s+required|not\s+needed|not\s+included|not\s+part\s+of(?:\s+the)?(?:\s+project|\s+scope)?|"
     r"not\s+necessary|out[-\s]+of[-\s]+scope|outside\s+(?:the\s+)?scope|except"
     r")\b",
@@ -85,9 +90,9 @@ _RESPONSIBILITY_ACTIONS = {
     "deliver", "maintain", "manage", "host", "approve", "design", "responsible",
 }
 _ACTOR_PATTERNS = {
-    "client": re.compile(r"\b(?:client|customer)\b", re.IGNORECASE),
+    "client": re.compile(r"\b(?:client|customer|we|our)\b", re.IGNORECASE),
     "developer": re.compile(
-        r"\b(?:developer|agency|vendor|team|we|our)\b", re.IGNORECASE
+        r"\b(?:developer|agency|vendor)\b", re.IGNORECASE
     ),
 }
 _CORRECTION_CUE = re.compile(
@@ -105,6 +110,35 @@ _UNCLEAR_SHORT_EVIDENCE = {
     "asap", "soon", "quickly", "modern", "modern-looking", "scalable", "scale",
     "flexible", "fast", "good", "nice", "simple", "tbd", "to be decided",
 }
+
+
+def expand_exclusion_evidence(request_text: str, evidence: str | None) -> str | None:
+    """Expand a verbatim non-negated exclusion fragment to its enclosing negated clause."""
+    if not evidence or evidence not in request_text:
+        return evidence
+    if _has_exclusion_marker(evidence):
+        return evidence
+    if request_text.count(evidence) != 1:
+        return evidence
+    idx = request_text.index(evidence)
+    end_idx = idx + len(evidence)
+
+    start = 0
+    for match in re.finditer(r"[.!?;]+|\r?\n", request_text[:idx]):
+        start = match.end()
+    if evidence.rstrip()[-1:] in (".", "!", "?"):
+        end = end_idx
+    else:
+        end = len(request_text)
+        tail_match = re.search(r"[.!?;]+|\r?\n", request_text[end_idx:])
+        if tail_match:
+            end = end_idx + tail_match.start()
+            if tail_match.group(0) in (".", "!", "?"):
+                end = end_idx + tail_match.end()
+    sentence = request_text[start:end].strip(" \t\r\n")
+    if sentence and sentence in request_text and _has_exclusion_marker(sentence):
+        return sentence
+    return evidence
 
 
 def verify_exact_evidence(request_text: str, evidence: str | None, kind: str) -> None:
@@ -143,7 +177,24 @@ def verify_semantic_support(
             "Evidence does not support the stated quantities or dates"
         )
     if text_tokens and evidence_lower not in _UNCLEAR_SHORT_EVIDENCE:
-        if not text_tokens <= evidence_tokens:
+        required_tokens = (
+            text_tokens - _CONFLICT_METALANGUAGE_WORDS
+            if classification == "unclear" and _describes_conflict(text_lower)
+            else set(text_tokens)
+        )
+        # Allow faithful third-person normalization of first-person client requests
+        # ("Our team will provide..." -> "Client team will provide...").
+        if (
+            "client" in required_tokens
+            and re.search(r"\b(?:our|we)\b", evidence_lower)
+            and not re.search(r"\b(?:developer|agency|vendor)\b", evidence_lower)
+        ):
+            required_tokens.discard("client")
+        # Allow "date" when evidence literally contains a calendar date (e.g. "2027-04-30" or "January 15"),
+        # while still rejecting unsupported date claims on vague text like "ASAP".
+        if "date" in required_tokens and _CONTAINS_CALENDAR_DATE.search(evidence_lower):
+            required_tokens.discard("date")
+        if required_tokens and not required_tokens <= evidence_tokens:
             raise ContractValidationError(
                 "Evidence does not semantically support the requirement text"
             )
@@ -155,7 +206,7 @@ def verify_semantic_support(
             raise ContractValidationError(
                 "Exclusions must preserve their negative meaning in text and evidence"
             )
-    elif text_is_exclusion:
+    elif text_is_exclusion and _is_primary_exclusion_text(text_lower):
         raise ContractValidationError(
             "A negative requirement must use the exclusion kind"
         )
@@ -184,9 +235,21 @@ def verify_semantic_support(
             "Prompt-control text cannot establish a project requirement"
         )
 
+    # In a different clause of a multi-sentence document, require that the
+    # negated token actually conflicts with the same feature (not just sharing
+    # a single generic modifier like "static" in "static JSON" vs "static host",
+    # "system" in "brand systems" vs "commenting system", or "payment" in
+    # "payment schedule" vs "payment processing").
     negative_contexts = [
         clause for clause in related_clauses
         if _has_local_cue(clause, target_tokens, _NEGATION_CUE)
+        and _clause_conflicts_with_item(
+            clause,
+            evidence_lower,
+            text_lower,
+            text_tokens,
+            target_tokens,
+        )
     ]
     conditional_contexts = [
         clause for clause in related_clauses
@@ -203,7 +266,14 @@ def verify_semantic_support(
                 "Exclusion evidence must include a locally supported source negation"
             )
     elif classification == "confirmed":
-        if negative_contexts:
+        unmatched_negative = [
+            clause for clause in negative_contexts
+            if not (
+                _has_local_cue(text_lower, target_tokens, _NEGATION_CUE)
+                and _negated_tokens_match_text(clause, text_lower, target_tokens)
+            )
+        ]
+        if unmatched_negative:
             raise ContractValidationError(
                 "A positive confirmation conflicts with a locally negated source feature"
             )
@@ -257,13 +327,38 @@ def _stem(token: str) -> str:
         "adding": "add",
         "building": "build",
         "collecting": "collect",
+        "confirming": "confirm",
+        "confirmed": "confirm",
         "creating": "create",
+        "defining": "define",
+        "defined": "define",
+        "delivering": "deliver",
+        "delivered": "deliver",
+        "delivery": "deliver",
         "developing": "develop",
+        "displaying": "display",
+        "editing": "edit",
+        "filtering": "filter",
+        "finalized": "finalize",
+        "finalizing": "finalize",
         "including": "include",
         "implementing": "implement",
+        "launched": "launch",
+        "launching": "launch",
         "making": "make",
+        "needing": "need",
         "providing": "provide",
+        "requiring": "require",
+        "required": "require",
+        "specified": "specify",
+        "specifying": "specify",
         "supplying": "supply",
+        "supporting": "support",
+        "targeted": "target",
+        "targeting": "target",
+        "testing": "test",
+        "using": "use",
+        "validating": "validate",
         "writing": "write",
     }
     if token in irregular:
@@ -278,13 +373,16 @@ def _stem(token: str) -> str:
 
 
 def _content_tokens(value: str) -> set[str]:
-    return {
-        _stem(match.group().lower())
-        for match in _TOKEN_PATTERN.finditer(value)
-        if match.group().lower() not in _NONCONTENT_WORDS
-        and match.group().lower() not in _NUMBER_WORDS
-        and len(match.group()) > 1
-    }
+    tokens: set[str] = set()
+    for match in _TOKEN_PATTERN.finditer(value):
+        raw = match.group().lower()
+        if len(raw) <= 1 or raw in _NONCONTENT_WORDS or raw in _NUMBER_WORDS:
+            continue
+        stemmed = _stem(raw)
+        if stemmed in _NONCONTENT_WORDS or stemmed in _NUMBER_WORDS:
+            continue
+        tokens.add(stemmed)
+    return tokens
 
 
 def _numbers(value: str) -> set[str]:
@@ -301,6 +399,10 @@ def _numbers(value: str) -> set[str]:
 def _source_clauses(value: str) -> Iterator[str]:
     start = 0
     for boundary in _CLAUSE_BOUNDARY.finditer(value):
+        if boundary.group(0).lower() == "yet":
+            prefix = value[start:boundary.start()]
+            if re.search(r"\b(?:not|as|n['’ʼ]t)\s+$", prefix, re.IGNORECASE):
+                continue
         clause = value[start:boundary.start()].strip(" ,:")
         if clause:
             yield clause
@@ -368,6 +470,11 @@ def _local_cues(
 ) -> list[re.Match[str]]:
     cues: list[re.Match[str]] = []
     for cue in cue_pattern.finditer(normalized_clause):
+        if cue_pattern is _NEGATION_CUE and any(
+            span.start() < cue.end() and cue.start() < span.end()
+            for span in _UNDECIDED_STATUS_PATTERN.finditer(normalized_clause)
+        ):
+            continue
         if (
             cue_pattern is _NEGATION_CUE
             and cue.group().lower() == "no"
@@ -442,7 +549,7 @@ def _cue_direction(cue: str, conditional: bool = False) -> str:
     if cue.startswith((
         "no", "never", "without", "exclude", "avoid", "except", "do not",
         "does not", "did not", "must not", "should not", "cannot", "can not",
-        "don't", "doesn't", "didn't", "mustn't", "shouldn't", "can't",
+        "don't", "doesn't", "didn't", "mustn't", "shouldn't", "can't", "rather than",
     )):
         return "prefix"
     if conditional and cue.startswith((
@@ -460,14 +567,28 @@ def _cue_is_near_feature(
     cue_text: str,
 ) -> bool:
     gap_tokens = [match.group().lower() for match in _TOKEN_PATTERN.finditer(gap)]
-    if len(gap_tokens) > 8:
+    is_list_negation_cue = cue_is_prefix and cue_text in {
+        "do not", "don't", "does not", "doesn't", "must not", "mustn't",
+        "should not", "shouldn't", "cannot", "can not", "can't",
+        "exclude", "excluding", "excluded", "no", "never",
+    }
+    max_gap = 16 if (is_list_negation_cue and "," in gap) else 8
+    if len(gap_tokens) > max_gap:
         return False
     if any(token in {"but", "however", "yet", "although", "whereas", "while"} for token in gap_tokens):
         return False
 
     action_words = {
         "include", "implement", "build", "create", "develop", "add", "provide",
-        "supply", "collect", "support", "use",
+        "supply", "collect", "support", "use", "configure", "set", "ensure",
+        "maintain", "keep", "deploy", "host", "deliver", "handle", "store",
+    }
+    clause_verbs = {
+        "is", "are", "was", "were", "will", "would", "should", "must", "can",
+        "could", "may", "might", "load", "loads", "catch", "catches", "return",
+        "returns", "display", "displays", "render", "renders", "validate",
+        "validates", "handle", "handles", "store", "stores", "send", "sends",
+        "configure", "configures", "ensure", "ensures", "maintain", "maintains",
     }
     for coordinator in ("and", "or"):
         if coordinator in gap_tokens:
@@ -482,8 +603,30 @@ def _cue_is_near_feature(
                     for token in before
                 )
                 and not any(_stem(token) in action_words for token in after)
+                and not any(token in clause_verbs for token in after)
             ):
                 return True
+
+    if is_list_negation_cue and "," in gap:
+        comma_parts = gap.split(",")
+        before_comma = [
+            match.group().lower()
+            for match in _TOKEN_PATTERN.finditer(comma_parts[0])
+        ]
+        after_comma = [
+            match.group().lower()
+            for match in _TOKEN_PATTERN.finditer(" ".join(comma_parts[1:]))
+        ]
+        if (
+            any(
+                _stem(token) not in _BRIDGE_WORDS
+                and _stem(token) not in _NUMBER_WORDS
+                for token in before_comma
+            )
+            and not any(_stem(token) in action_words for token in after_comma)
+            and not any(token in clause_verbs for token in after_comma)
+        ):
+            return True
 
     substantive = {
         _stem(token)
@@ -504,18 +647,57 @@ def _cue_is_near_feature(
     return True
 
 
+_UNDECIDED_STATUS_PATTERN = re.compile(
+    r"\bnot\s+(?:yet\s+)?(?:finalized|defined|decided|confirmed|specified|"
+    r"determined|approved|provided|selected|chosen|agreed|set|available|ready|known)\b",
+    re.IGNORECASE,
+)
+
+
+def _negated_tokens_match_text(
+    source_clause: str,
+    text_lower: str,
+    target_tokens: set[str],
+) -> bool:
+    """Return True if every target token negated in source_clause is also negated in text."""
+    negated_in_source = {
+        token for token in target_tokens
+        if _has_local_cue(source_clause, {token}, _NEGATION_CUE)
+    }
+    if not negated_in_source:
+        return False
+    return all(
+        _has_local_cue(text_lower, {token}, _NEGATION_CUE)
+        for token in negated_in_source
+    )
+
+
 def _has_exclusion_marker(value: str) -> bool:
     normalized = _normalize_apostrophes(value).lower()
-    if re.search(
+    normalized = re.sub(
         r"\bno\s+(?:later|sooner|earlier|more|less|fewer|longer)\s+than\b|\bnot\s+only\b",
+        "",
+        normalized,
+    )
+    normalized = _UNDECIDED_STATUS_PATTERN.sub("", normalized)
+    return bool(_NEGATION_CUE.search(normalized) or re.search(r"\bexcept\b", normalized))
+
+
+def _is_primary_exclusion_text(value: str) -> bool:
+    normalized = _normalize_apostrophes(value).lower().strip()
+    if re.match(
+        r"^(?:do\s+not|don't|does\s+not|must\s+not|should\s+not|cannot|can't|"
+        r"no|never|without|exclude|excluding|avoid)\b",
         normalized,
     ):
-        normalized = re.sub(
-            r"\bno\s+(?:later|sooner|earlier|more|less|fewer|longer)\s+than\b|\bnot\s+only\b",
-            "",
+        return True
+    return bool(
+        re.search(
+            r"\b(?:is|are)\s+(?:excluded|not\s+included|not\s+required|not\s+needed|"
+            r"out[-\s]+of[-\s]+scope)\b|\b(?:must|should)\s+not\b|\bcannot\b",
             normalized,
         )
-    return bool(_NEGATION_CUE.search(normalized) or re.search(r"\bexcept\b", normalized))
+    )
 
 
 def _describes_conflict(text: str) -> bool:
@@ -566,6 +748,73 @@ def _roles_by_object(value: str, target_tokens: set[str]) -> dict[str, set[str]]
     return assignments
 
 
+_CONTAINS_CALENDAR_DATE = re.compile(
+    r"\b\d{4}-\d{2}-\d{2}\b"
+    r"|\b\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?\b"
+    r"|\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
+    r"jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}\b"
+    r"|\b\d{1,2}\s+(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
+    r"jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b",
+    re.IGNORECASE,
+)
+_GENERIC_MODIFIER_TOKENS = {
+    "access", "account", "article", "basic", "browser", "client", "code",
+    "content", "copy", "custom", "data", "desktop", "detail", "email", "error",
+    "file", "form", "host", "item", "link", "local", "mobile", "module",
+    "native", "offline", "online", "page", "payment", "plan", "private",
+    "project", "public", "role", "section", "service", "site", "spec",
+    "standard", "static", "support", "system", "text", "tier", "user", "web",
+}
+
+
+def _bigrams_around(value: str, token: str) -> set[tuple[str, str]]:
+    words = [_stem(m.group().lower()) for m in _TOKEN_PATTERN.finditer(_normalize_apostrophes(value).lower())]
+    pairs: set[tuple[str, str]] = set()
+    for i, word in enumerate(words):
+        if word == token:
+            if i > 0:
+                pairs.add((words[i - 1], word))
+            if i + 1 < len(words):
+                pairs.add((word, words[i + 1]))
+    return pairs
+
+
+def _clause_conflicts_with_item(
+    clause: str,
+    evidence_lower: str,
+    text_lower: str,
+    text_tokens: set[str],
+    target_tokens: set[str],
+) -> bool:
+    """Distinguish real feature conflicts from incidental single-word collisions."""
+    clause_lower = _normalize_apostrophes(clause).lower().strip(" ,:")
+    # If the negated clause overlaps the item's own quoted evidence, always check strictly.
+    if clause_lower and (clause_lower in evidence_lower or evidence_lower in clause_lower):
+        return True
+    neg_tokens = {
+        tok for tok in target_tokens
+        if _has_local_cue(clause, {tok}, _NEGATION_CUE)
+    }
+    if not neg_tokens:
+        return False
+    # Single-feature requirements (e.g. "Implement login", "Include payments") stay strict.
+    if len(text_tokens) <= 2:
+        return True
+    for tok in neg_tokens:
+        if tok not in _GENERIC_MODIFIER_TOKENS:
+            return True
+        if _bigrams_around(clause, tok) & _bigrams_around(text_lower, tok):
+            return True
+    return False
+
+
+_STRUCTURAL_LABEL_WORDS = {
+    "module", "section", "spec", "item", "step", "phase", "tier", "part",
+    "version", "chapter", "bullet", "req", "issue", "task", "ticket",
+    "option", "level", "v", "no", "num", "number",
+}
+
+
 def _verify_conflicting_quantities(
     request_text: str,
     requirement_text: str,
@@ -575,46 +824,63 @@ def _verify_conflicting_quantities(
 ) -> None:
     if classification != "confirmed":
         return
-    if not target_tokens & _QUANTITY_CONTEXT_WORDS:
+    context_nouns = target_tokens & _QUANTITY_CONTEXT_WORDS
+    if not context_nouns:
         return
 
-    quantities: list[tuple[str, int, str]] = []
+    quantities_by_noun: dict[str, list[tuple[str, int, str]]] = {}
     for clause in _source_clauses(request_text):
         normalized = _normalize_apostrophes(clause).lower()
         token_matches = list(_TOKEN_PATTERN.finditer(normalized))
         number_matches = [
-            match for match in token_matches
+            (index, match) for index, match in enumerate(token_matches)
             if match.group() in _NUMBER_WORDS or match.group().isdigit()
         ]
-        noun_positions = [
-            index for index, match in enumerate(token_matches)
-            if _stem(match.group()) in target_tokens & _QUANTITY_CONTEXT_WORDS
-        ]
-        for number_match in number_matches:
-            number_index = next(
-                index for index, item in enumerate(token_matches)
-                if item.start() == number_match.start()
-            )
-            if any(abs(number_index - noun_index) <= 3 for noun_index in noun_positions):
-                number = _NUMBER_WORDS.get(number_match.group(), number_match.group())
-                quantities.append((number, number_match.start(), normalized))
+        for noun_index, noun_match in enumerate(token_matches):
+            noun = _stem(noun_match.group())
+            if noun not in context_nouns:
+                continue
+            for number_index, number_match in number_matches:
+                # Ignore heading/index labels like "Module 1 (Public Marketing Pages)" or "Section 02".
+                if number_index > 0 and token_matches[number_index - 1].group() in _STRUCTURAL_LABEL_WORDS:
+                    continue
+                # Ignore HTTP status error page labels like "404 page" or "500 page".
+                if (
+                    noun == "page"
+                    and noun_match.group() == "page"
+                    and number_match.group() in {"400", "401", "403", "404", "500", "502", "503", "504"}
+                    and number_index == noun_index - 1
+                ):
+                    continue
+                if abs(number_index - noun_index) <= 3:
+                    span_start = min(number_match.end(), noun_match.end())
+                    span_end = max(number_match.start(), noun_match.start())
+                    between = normalized[span_start:span_end]
+                    # Do not associate counts across punctuation boundaries like
+                    # "Service Detail Pages: Each of the four core services".
+                    if any(ch in between for ch in (":", ",", "(", ")", "/", "\n")):
+                        continue
+                    number = _NUMBER_WORDS.get(number_match.group(), number_match.group())
+                    quantities_by_noun.setdefault(noun, []).append(
+                        (number, number_match.start(), normalized)
+                    )
 
-    distinct = {quantity for quantity, _, _ in quantities}
-    if len(distinct) <= 1:
-        return
-
-    ordered = sorted(quantities, key=lambda item: item[1])
-    latest_value, latest_offset, latest_clause = ordered[-1]
-    correction_precedes_latest = bool(
-        _CORRECTION_CUE.search(latest_clause[:latest_offset])
-    )
     requirement_numbers = _numbers(requirement_text)
     evidence_numbers = _numbers(evidence)
-    if (
-        not correction_precedes_latest
-        or latest_value not in requirement_numbers
-        or latest_value not in evidence_numbers
-    ):
-        raise ContractValidationError(
-            "Conflicting quantities must remain unresolved unless explicitly corrected"
+    for noun, quantities in quantities_by_noun.items():
+        distinct = {quantity for quantity, _, _ in quantities}
+        if len(distinct) <= 1:
+            continue
+        ordered = sorted(quantities, key=lambda item: item[1])
+        latest_value, latest_offset, latest_clause = ordered[-1]
+        correction_precedes_latest = bool(
+            _CORRECTION_CUE.search(latest_clause[:latest_offset])
         )
+        if (
+            not correction_precedes_latest
+            or latest_value not in requirement_numbers
+            or latest_value not in evidence_numbers
+        ):
+            raise ContractValidationError(
+                "Conflicting quantities must remain unresolved unless explicitly corrected"
+            )

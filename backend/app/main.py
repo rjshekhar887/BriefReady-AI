@@ -1,5 +1,6 @@
 """BriefReady AI application factory."""
 
+import asyncio
 import logging
 
 from fastapi import FastAPI, Request
@@ -11,6 +12,11 @@ from app.api.routes import router
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.openapi import canonical_openapi
+from app.core.security import (
+    BodySizeLimitMiddleware,
+    SecurityHeadersMiddleware,
+    SlidingWindowRateLimiter,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -23,10 +29,26 @@ def create_app() -> FastAPI:
         description="Frozen v1 contract; phase-zero foundation, not a release.",
     )
     try:
-        origins = get_settings().allowed_origins
+        settings = get_settings()
+        origins = settings.allowed_origins
+        max_body_bytes = settings.max_request_body_bytes
+        rate_limit_requests = settings.rate_limit_requests
+        rate_limit_window = settings.rate_limit_window_seconds
+        max_concurrent = settings.max_concurrent_analyses
     except ValidationError:
         logger.error("Invalid backend settings. Cross-origin access disabled.")
         origins = []
+        max_body_bytes = 262_144
+        rate_limit_requests = 15
+        rate_limit_window = 60
+        max_concurrent = 4
+
+    app.state.rate_limiter = SlidingWindowRateLimiter(rate_limit_requests, rate_limit_window)
+    app.state.analysis_semaphore = asyncio.Semaphore(max_concurrent)
+
+    # Order matters: middleware added last runs outermost (CORS wraps guards and headers).
+    app.add_middleware(BodySizeLimitMiddleware, max_bytes=max_body_bytes)
+    app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=origins,

@@ -5,11 +5,13 @@ from fastapi import APIRouter, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from pydantic import BaseModel
+from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 from starlette.responses import Response
 
 from app.core.errors import AppError
+from app.core.security import SlidingWindowRateLimiter, client_identifier
 from app.orchestrator.pipeline import analyze_project, configured_engines
 from app.schemas.models import AnalyzeRequest, ErrorResponse, ProjectResult
 
@@ -68,7 +70,27 @@ async def ready() -> ReadyResponse:
 
 
 @router.post("/api/v1/analyze", response_model=ProjectResult, responses=errors(422, 503, 504, 502, 500))
-async def analyze(payload: AnalyzeRequest) -> ProjectResult:
+async def analyze(payload: AnalyzeRequest, request: Request) -> ProjectResult | JSONResponse:
     # Resolve only after body validation, so invalid input always wins over 503.
     engines = await run_in_threadpool(configured_engines)
-    return await analyze_project(payload.request_text, engines)
+    limiter: SlidingWindowRateLimiter = request.app.state.rate_limiter
+    allowed, retry_after = limiter.allow(client_identifier(request.scope.get("client")))
+    if not allowed:
+        logger.warning("endpoint=analyze code=RATE_LIMITED retry_after=%s", retry_after)
+        err = AppError("PROVIDER_UNAVAILABLE")
+        return JSONResponse(
+            status_code=err.status_code,
+            content=err.response().model_dump(mode="json"),
+            headers={"Retry-After": str(retry_after)},
+        )
+    semaphore = request.app.state.analysis_semaphore
+    if semaphore.locked():
+        logger.warning("endpoint=analyze code=CONCURRENCY_LIMITED")
+        err = AppError("PROVIDER_UNAVAILABLE")
+        return JSONResponse(
+            status_code=err.status_code,
+            content=err.response().model_dump(mode="json"),
+            headers={"Retry-After": "5"},
+        )
+    async with semaphore:
+        return await analyze_project(payload.request_text, engines)
