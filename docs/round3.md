@@ -50,7 +50,7 @@ Baseline passed 234 pytest cases plus one opt-in skip and 33 Vitest tests. See t
 Run the browser check from the repository root in an activated backend virtual environment with frontend dependencies installed. Browser tooling is test-only.
 
 ~~~sh
-python -m pip install playwright==1.56.0
+python -m pip install playwright==1.62.0
 python -m playwright install chromium
 VITE_API_BASE_URL=http://127.0.0.1:8112 npm run build --prefix frontend
 python e2e/journey.py
