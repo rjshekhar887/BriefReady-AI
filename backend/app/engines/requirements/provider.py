@@ -3,7 +3,10 @@
 import json
 import logging
 from time import monotonic
-from typing import Any, Protocol
+from typing import Any, Protocol, get_args
+from urllib.parse import urlsplit
+
+from app.schemas.models import Category, Kind
 
 import httpx
 
@@ -11,6 +14,44 @@ from app.core.config import Settings, get_settings
 from app.core.errors import AppError, ProviderError
 
 logger = logging.getLogger(__name__)
+
+
+def _gemini_format() -> dict:
+    # Inline rather than $ref for Gemini's OpenAI compatibility endpoint.
+    fields = {
+        "category": {"type": "string", "enum": list(get_args(Category))},
+        "kind": {"type": "string", "enum": list(get_args(Kind))},
+        "text": {"type": "string"},
+        "evidence": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "reason": {"type": "string"},
+    }
+    item = {
+        "type": "object",
+        "properties": fields,
+        "required": list(fields),
+        "additionalProperties": False,
+    }
+    groups = {
+        name: {"type": "array", "items": item} for name in ("confirmed", "unclear", "missing")
+    }
+    schema = {
+        "type": "object",
+        "properties": groups,
+        "required": list(groups),
+        "additionalProperties": False,
+    }
+    return {
+        "type": "json_schema",
+        "json_schema": {"name": "requirements", "strict": True, "schema": schema},
+    }
+
+
+class TruncatedOutput(AppError):
+    """Provider reached its token limit before finishing."""
+
+
+class ProviderRequestRejected(ProviderError):
+    """A permanent bad request cannot be repaired by repeating extraction."""
 
 
 class StructuredOutputUnsupported(Exception):
@@ -73,8 +114,11 @@ class OpenAICompatibleProvider:
             ],
             "temperature": 0,
         }
+        gemini = urlsplit(base_url).hostname == "generativelanguage.googleapis.com"
+        if gemini:
+            payload["max_tokens"] = 16384
         if structured_output:
-            payload["response_format"] = {"type": "json_object"}
+            payload["response_format"] = _gemini_format() if gemini else {"type": "json_object"}
         headers = {
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
@@ -91,9 +135,7 @@ class OpenAICompatibleProvider:
                     timeout=active_timeout,
                 )
             else:
-                async with httpx.AsyncClient(
-                    timeout=httpx.Timeout(active_timeout)
-                ) as client:
+                async with httpx.AsyncClient(timeout=httpx.Timeout(active_timeout)) as client:
                     response = await client.post(url, json=payload, headers=headers)
         except httpx.TimeoutException as exc:
             logger.warning(
@@ -160,7 +202,7 @@ class OpenAICompatibleProvider:
                 response.status_code,
                 elapsed_ms,
             )
-            raise AppError("INVALID_MODEL_OUTPUT")
+            raise ProviderRequestRejected("PROVIDER_UNAVAILABLE")
         if response.status_code >= 500:
             logger.warning(
                 "provider_http_error model=%s status=%d duration_ms=%.1f",
@@ -176,7 +218,7 @@ class OpenAICompatibleProvider:
                 response.status_code,
                 elapsed_ms,
             )
-            raise ProviderError("PROVIDER_UNAVAILABLE")
+            raise ProviderRequestRejected("PROVIDER_UNAVAILABLE")
 
         try:
             provider_payload = response.json()
@@ -184,6 +226,11 @@ class OpenAICompatibleProvider:
             content = choice["message"]["content"]
             finish_reason = choice.get("finish_reason")
             usage = provider_payload.get("usage") or {}
+            if not isinstance(usage, dict):
+                usage = {}
+            usage = {key: value for key, value in usage.items() if type(value) is int}
+            if finish_reason not in ("length", "stop", "content_filter", None):
+                finish_reason = "other"
         except (KeyError, IndexError, TypeError, ValueError) as exc:
             logger.warning(
                 "provider_payload_malformed model=%s duration_ms=%.1f",
@@ -207,17 +254,16 @@ class OpenAICompatibleProvider:
                 active_model,
                 usage.get("completion_tokens"),
             )
-            raise AppError("INVALID_MODEL_OUTPUT")
+            raise TruncatedOutput("INVALID_MODEL_OUTPUT")
 
         if isinstance(content, list):
             content = "".join(
-                part.get("text", "") if isinstance(part, dict) else str(part)
-                for part in content
+                part.get("text", "") if isinstance(part, dict) else str(part) for part in content
             )
         if not isinstance(content, str):
             raise AppError("INVALID_MODEL_OUTPUT")
 
-        text = content.strip()
+        text = content.strip().removeprefix("\ufeff").strip()
         if text.startswith("```"):
             lines = text.splitlines()
             if lines and lines[0].strip().startswith("```"):
@@ -259,5 +305,13 @@ def _unsupported_response_format(response: httpx.Response) -> bool:
     except ValueError:
         return False
     description = str(detail).lower()
-    return "response_format" in description or "json_object" in description
-
+    return any(
+        key in description
+        for key in (
+            "response_format",
+            "json_object",
+            "json_schema",
+            "responseschema",
+            "response_schema",
+        )
+    )

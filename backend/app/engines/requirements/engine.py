@@ -7,6 +7,7 @@ from time import monotonic
 
 from pydantic import ValidationError
 
+from app.core.diagnostics import count_call, record
 from app.core.errors import AppError, ContractValidationError, ProviderError
 from app.core.config import get_settings
 from app.core.validation import validate_analysis
@@ -23,6 +24,8 @@ from app.engines.requirements.provider import (
     ProviderAuthenticationError,
     ProviderNonRetryableError,
     ProviderRateLimitError,
+    ProviderRequestRejected,
+    TruncatedOutput,
     StructuredOutputUnsupported,
 )
 from app.schemas.models import AnalyzeRequest, AnalysisResult
@@ -37,7 +40,20 @@ def _schema_validation_feedback(error: ValidationError) -> str:
     """Build static field/type feedback without leaking raw client or model text."""
     details: list[str] = []
     for err in error.errors()[:5]:
-        loc = ".".join(str(part) for part in err.get("loc", ()))
+        fields = {
+            "confirmed",
+            "unclear",
+            "missing",
+            "id",
+            "kind",
+            "category",
+            "text",
+            "evidence",
+            "reason",
+        }
+        loc = ".".join(
+            str(p) if isinstance(p, int) or p in fields else "extra" for p in err.get("loc", ())
+        )
         err_type = str(err.get("type", "validation_error"))
         if loc:
             details.append(f"{loc} ({err_type})")
@@ -63,13 +79,20 @@ async def _invoke_provider(
     """Call provider.extract_json while staying compatible with minimal test doubles."""
     params = signature(provider.extract_json).parameters
     kwargs: dict = {"structured_output": structured_output}
-    if model is not None and ("model" in params or any(p.kind == p.VAR_KEYWORD for p in params.values())):
+    if model is not None and (
+        "model" in params or any(p.kind == p.VAR_KEYWORD for p in params.values())
+    ):
         kwargs["model"] = model
     if timeout_seconds is not None and (
         "timeout_seconds" in params or any(p.kind == p.VAR_KEYWORD for p in params.values())
     ):
         kwargs["timeout_seconds"] = timeout_seconds
-    return await provider.extract_json(system_prompt, user_prompt, **kwargs)
+    try:
+        # HTTP read timeouts alone do not bound a slowly streaming response.
+        async with asyncio.timeout(timeout_seconds):
+            return await provider.extract_json(system_prompt, user_prompt, **kwargs)
+    except TimeoutError as exc:
+        raise ProviderError("PROVIDER_TIMEOUT") from exc
 
 
 async def analyze_requirements(request_text: str) -> AnalysisResult:
@@ -124,12 +147,20 @@ async def _analyze_with_provider(
     compatibility_retries_used = 0
     fallback_used = False
 
+    def time_for_retry() -> bool:
+        return deadline is None or deadline - monotonic() > _MIN_REMAINING_SECONDS_FOR_RETRY
+
     for attempt in range(_MAX_PROVIDER_CALLS):
         remaining: float | None = None
         if deadline is not None:
             remaining = deadline - monotonic()
             if remaining <= 0:
                 raise ProviderError("PROVIDER_TIMEOUT")
+
+        # Reserve enough of the shared deadline for one stalled-call recovery
+        # and leave a small margin for validation and assembly.
+        if remaining is not None and timeout_seconds is not None and timeout_seconds >= 2:
+            remaining = min(timeout_seconds * 0.55, max(0.01, remaining - 0.25))
 
         if attempt == 0:
             user_prompt = build_extraction_user_prompt(request_text)
@@ -144,9 +175,9 @@ async def _analyze_with_provider(
             )
 
         has_budget = attempt + 1 < _MAX_PROVIDER_CALLS
-        can_retry_time = deadline is None or (deadline - monotonic()) > _MIN_REMAINING_SECONDS_FOR_RETRY
 
         try:
+            count_call()
             raw = await _invoke_provider(
                 provider,
                 SYSTEM_PROMPT,
@@ -159,22 +190,28 @@ async def _analyze_with_provider(
             validate_analysis(result, request_text)
             return result
         except StructuredOutputUnsupported as error:
-            if has_budget and compatibility_retries_used < 1 and can_retry_time:
+            record("compatibility")
+            if has_budget and compatibility_retries_used < 1 and time_for_retry():
                 compatibility_mode = True
                 compatibility_retries_used += 1
                 retry_reason = "compatibility"
                 logger.info("requirements_retry reason=compatibility attempt=%d", attempt + 1)
                 continue
-            raise AppError("INVALID_MODEL_OUTPUT") from error
-        except (ProviderAuthenticationError, ProviderRateLimitError):
+            raise ProviderError("PROVIDER_UNAVAILABLE") from error
+        except ProviderRateLimitError:
+            record("rate_limit")
+            raise
+        except (ProviderAuthenticationError, ProviderRequestRejected):
+            record("provider_rejected")
             raise
         except ProviderNonRetryableError:
+            record("model_unavailable")
             if (
                 has_budget
                 and provider_retries_used < 1
                 and normalized_fallback is not None
                 and not fallback_used
-                and can_retry_time
+                and time_for_retry()
             ):
                 active_model = normalized_fallback
                 fallback_used = True
@@ -188,11 +225,12 @@ async def _analyze_with_provider(
                 continue
             raise
         except ProviderError as error:
+            record(error.code.lower())
             if (
                 has_budget
                 and provider_retries_used < 1
                 and error.code in ("PROVIDER_TIMEOUT", "PROVIDER_UNAVAILABLE")
-                and can_retry_time
+                and time_for_retry()
             ):
                 provider_retries_used += 1
                 retry_reason = "provider"
@@ -208,7 +246,9 @@ async def _analyze_with_provider(
                     continue
                 delay = retry_delay_seconds
                 if deadline is not None:
-                    delay = min(delay, max(0.0, deadline - monotonic() - _MIN_REMAINING_SECONDS_FOR_RETRY))
+                    delay = min(
+                        delay, max(0.0, deadline - monotonic() - _MIN_REMAINING_SECONDS_FOR_RETRY)
+                    )
                 logger.info(
                     "requirements_retry reason=provider code=%s attempt=%d delay_s=%.2f",
                     error.code,
@@ -220,27 +260,34 @@ async def _analyze_with_provider(
                 continue
             raise
         except AppError as error:
+            record("truncation" if isinstance(error, TruncatedOutput) else "json")
             if (
                 has_budget
                 and validation_repairs_used < 1
                 and error.code == "INVALID_MODEL_OUTPUT"
-                and can_retry_time
+                and time_for_retry()
             ):
                 validation_repairs_used += 1
                 retry_reason = "validation"
                 validation_feedback = (
-                    "The prior response failed strict JSON or evidence validation. "
+                    "Return complete JSON. Group related lists and shorten reasons to avoid truncation. "
                     "Re-check the source before returning corrected JSON."
                 )
-                logger.info("requirements_retry reason=invalid_model_output attempt=%d", attempt + 1)
+                logger.info(
+                    "requirements_retry reason=invalid_model_output attempt=%d", attempt + 1
+                )
                 continue
             raise AppError("INVALID_MODEL_OUTPUT")
         except ContractValidationError as error:
-            if has_budget and validation_repairs_used < 1 and can_retry_time:
+            record("conflict" if "conflict" in str(error).lower() else "evidence")
+            if has_budget and validation_repairs_used < 1 and time_for_retry():
                 validation_repairs_used += 1
                 retry_reason = "validation"
                 validation_feedback = (
-                    f"The prior response failed deterministic evidence validation: {error}. "
+                    f"The prior response failed deterministic evidence validation at {error.field_path}: {error}. "
+                    "For opposing statements use unclear decision text 'Conflict — <exact shared phrase>' "
+                    "and quote the entire span containing both sides. For all other items use the exact "
+                    "source clause as text without adding any new nouns. "
                     "Quote a single contiguous exact substring verbatim (never use '...' ellipses "
                     "and never splice words like 'Do not include B' from a list 'Do not include A, B, or C.'). "
                     "For multi-item exclusion lists, emit one kind='exclusion' item with the exact "
@@ -252,16 +299,27 @@ async def _analyze_with_provider(
                     "('may', 'could', 'maybe', 'if') in 'unclear', and use kind='exclusion' for "
                     "items starting with 'avoid', 'never', or 'do not' (including security exclusions)."
                 )
-                logger.info("requirements_retry reason=contract_validation detail=%r attempt=%d", str(error), attempt + 1)
+                logger.info(
+                    "requirements_retry reason=contract_validation detail=%r attempt=%d",
+                    str(error),
+                    attempt + 1,
+                )
                 continue
-            logger.warning("requirements_validation_failed detail=%r attempt=%d", str(error), attempt + 1)
+            logger.warning(
+                "requirements_validation_failed detail=%r attempt=%d", str(error), attempt + 1
+            )
             raise AppError("INVALID_MODEL_OUTPUT")
         except ValidationError as error:
-            if has_budget and validation_repairs_used < 1 and can_retry_time:
+            record("schema")
+            if has_budget and validation_repairs_used < 1 and time_for_retry():
                 validation_repairs_used += 1
                 retry_reason = "validation"
                 validation_feedback = _schema_validation_feedback(error)
-                logger.info("requirements_retry reason=schema_validation detail=%r attempt=%d", validation_feedback, attempt + 1)
+                logger.info(
+                    "requirements_retry reason=schema_validation detail=%r attempt=%d",
+                    validation_feedback,
+                    attempt + 1,
+                )
                 continue
             logger.warning(
                 "requirements_schema_failed errors=%d detail=%r attempt=%d",
@@ -271,7 +329,8 @@ async def _analyze_with_provider(
             )
             raise AppError("INVALID_MODEL_OUTPUT")
         except (KeyError, TypeError, ValueError):
-            if has_budget and validation_repairs_used < 1 and can_retry_time:
+            record("value")
+            if has_budget and validation_repairs_used < 1 and time_for_retry():
                 validation_repairs_used += 1
                 retry_reason = "validation"
                 validation_feedback = (

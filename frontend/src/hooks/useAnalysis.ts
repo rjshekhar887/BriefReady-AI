@@ -5,32 +5,42 @@ import type { ProjectResult } from "../types/contracts";
 export type AnalysisStatus = "idle" | "loading" | "success" | "error";
 
 export function useAnalysis<T extends ProjectResult = ProjectResult>(
-  send: (text: string, signal: AbortSignal) => Promise<T> = analyzeRequest as (
-    text: string,
-    signal: AbortSignal,
-  ) => Promise<T>,
+  send: (text: string, signal: AbortSignal, onCalls: (count: number) => void) => Promise<T> = (
+    text,
+    signal,
+  ) => analyzeRequest(text, signal) as Promise<T>,
 ) {
   const [status, setStatus] = useState<AnalysisStatus>("idle");
   const [result, setResult] = useState<T | null>(null);
   const [analyzedRequest, setAnalyzedRequest] = useState("");
   const [error, setError] = useState<ApiError | null>(null);
+  const [extended, setExtended] = useState(false);
+  const [calls, setCalls] = useState(0);
   const controllerRef = useRef<AbortController | null>(null);
   const sequenceRef = useRef(0);
   const lastRequestRef = useRef("");
 
   const analyze = useCallback(
     async (requestText: string) => {
+      if (controllerRef.current && requestText === lastRequestRef.current) return;
       controllerRef.current?.abort();
       const controller = new AbortController();
       controllerRef.current = controller;
       const sequence = ++sequenceRef.current;
       lastRequestRef.current = requestText;
 
+      setExtended(false);
+      setCalls(0);
+      const timer = window.setTimeout(() => {
+        if (sequence === sequenceRef.current) setExtended(true);
+      }, 8000);
       setStatus("loading");
       setError(null);
 
       try {
-        const response = await send(requestText, controller.signal);
+        const response = await send(requestText, controller.signal, (count) => {
+          if (sequence === sequenceRef.current) setCalls(count);
+        });
         if (sequence !== sequenceRef.current || controller.signal.aborted) {
           return;
         }
@@ -51,16 +61,22 @@ export function useAnalysis<T extends ProjectResult = ProjectResult>(
             : new ApiError("INTERNAL_ERROR", "An unexpected frontend error occurred.", false),
         );
         setStatus("error");
+      } finally {
+        window.clearTimeout(timer);
+        if (controllerRef.current === controller) controllerRef.current = null;
       }
     },
     [send],
   );
 
-  const retry = useCallback(() => {
-    if (lastRequestRef.current) {
-      void analyze(lastRequestRef.current);
-    }
-  }, [analyze]);
+  const retry = useCallback(
+    (input: string) => {
+      if (input && input === lastRequestRef.current) {
+        void analyze(lastRequestRef.current);
+      }
+    },
+    [analyze],
+  );
 
   useEffect(() => {
     return () => {
@@ -69,5 +85,15 @@ export function useAnalysis<T extends ProjectResult = ProjectResult>(
     };
   }, []);
 
-  return { status, result, analyzedRequest, error, analyze, retry };
+  return {
+    status,
+    result,
+    analyzedRequest,
+    error,
+    analyze,
+    retry,
+    extended,
+    calls,
+    attempted: lastRequestRef.current,
+  };
 }

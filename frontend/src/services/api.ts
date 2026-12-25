@@ -11,7 +11,8 @@ import type {
 } from "../types/contracts";
 import { getUnicodeLength } from "../utils/text";
 
-const DEFAULT_TIMEOUT_MS = 45_000;
+// Leave room for the deployed server's shared extraction deadline and a cold start.
+const DEFAULT_TIMEOUT_MS = 90_000;
 
 const categories: RequirementCategory[] = [
   "scope",
@@ -301,7 +302,13 @@ export async function analyzeRequest(
   return payload;
 }
 
-async function post(path: string, body: unknown, externalSignal?: AbortSignal, timeoutMs?: number) {
+async function post(
+  path: string,
+  body: unknown,
+  externalSignal?: AbortSignal,
+  timeoutMs?: number,
+  onCalls?: (count: number) => void,
+) {
   const baseUrl = getApiBaseUrl();
   const effectiveTimeoutMs = timeoutMs ?? getApiTimeoutMs();
   const controller = new AbortController();
@@ -322,6 +329,8 @@ async function post(path: string, body: unknown, externalSignal?: AbortSignal, t
       signal: controller.signal,
     });
 
+    const calls = Number(response.headers?.get("X-Analysis-Calls"));
+    if (calls > 0 && Number.isInteger(calls)) onCalls?.(calls);
     let payload: unknown;
     try {
       payload = await response.json();
@@ -331,7 +340,20 @@ async function post(path: string, body: unknown, externalSignal?: AbortSignal, t
 
     if (!response.ok) {
       if (isErrorResponse(payload)) {
-        throw new ApiError(payload.error.code, payload.error.message, payload.error.retryable);
+        const { code, message, retryable } = payload.error;
+        if (path === "/api/v2/analyze") {
+          const guidance: Partial<Record<ErrorCode, string>> = {
+            INVALID_MODEL_OUTPUT:
+              "We couldn’t verify the analysis against your request. Retry, or clarify any conflicting instructions.",
+            PROVIDER_TIMEOUT: "The analysis timed out. Your request is saved here. Please retry.",
+            PROVIDER_UNAVAILABLE:
+              "The analysis service is busy or unavailable. Wait a moment before retrying.",
+          };
+          const id = response.headers?.get("X-Request-ID");
+          const reference = id && /^[a-f0-9]{24}$/.test(id) ? " Reference " + id : "";
+          throw new ApiError(code, (guidance[code] ?? message) + reference, retryable);
+        }
+        throw new ApiError(code, message, retryable);
       }
       throw new ApiError("INTERNAL_ERROR", "The server returned an unexpected error.", false);
     }
@@ -516,8 +538,22 @@ function validateReview(
   }
 }
 
-export async function analyzeReview(text: string, signal?: AbortSignal) {
-  return validateReview(await post("/api/v2/analyze", { request_text: text }, signal), text, {});
+export async function analyzeReview(
+  text: string,
+  signal?: AbortSignal,
+  onCalls?: (count: number) => void,
+) {
+  return validateReview(
+    await post(
+      "/api/v2/analyze",
+      { request_text: text },
+      signal,
+      Math.max(DEFAULT_TIMEOUT_MS, getApiTimeoutMs()),
+      onCalls,
+    ),
+    text,
+    {},
+  );
 }
 
 export async function regenerateReview(previous: Review, answers: Answers, signal: AbortSignal) {

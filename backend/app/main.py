@@ -11,6 +11,7 @@ from pydantic import ValidationError
 from app.api.routes import router
 from app.api.reviews import review_api
 from app.core.config import get_settings
+from app.core.diagnostics import AnalysisDiagnostics
 from app.core.errors import AppError
 from app.core.openapi import canonical_openapi
 from app.core.security import (
@@ -48,6 +49,7 @@ def create_app() -> FastAPI:
     app.state.analysis_semaphore = asyncio.Semaphore(max_concurrent)
 
     # Order matters: middleware added last runs outermost (CORS wraps guards and headers).
+    app.add_middleware(AnalysisDiagnostics)
     app.add_middleware(BodySizeLimitMiddleware, max_bytes=max_body_bytes)
     app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(
@@ -55,6 +57,7 @@ def create_app() -> FastAPI:
         allow_origins=origins,
         allow_methods=["GET", "POST"],
         allow_headers=["Content-Type"],
+        expose_headers=["X-Request-ID", "X-Analysis-Calls", "X-Analysis-Events"],
         allow_credentials=False,
     )
 

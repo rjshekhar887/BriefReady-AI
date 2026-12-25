@@ -70,6 +70,13 @@ GENERIC = _content_tokens(
 
 def feature_subject(text: str) -> str:
     """Remove status wording from model labels, never from evidence or client answers."""
+    optional = re.fullmatch(
+        r"we (?:might|may) (?:need|want) ([\w -]+), but (?:that|this|it) "
+        r"has not (?:yet )?been (?:finalized|decided|confirmed)\.?",
+        text.strip(), re.IGNORECASE,
+    )
+    if optional:
+        return optional.group(1)
     subject = re.sub(
         r"^(?:whether to include|(?:potential |possible )?inclusion of|optional|possible|potential) ",
         "",

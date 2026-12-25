@@ -45,7 +45,7 @@ _NONCONTENT_WORDS = {
     "supply", "deliver", "support", "collect", "require", "required", "needed",
     "need", "maybe", "perhaps", "possibly", "potentially", "optional",
     "optionally", "if", "unless", "when", "while", "depending", "subject",
-    "later", "future", "consider", "suggest", "suggested", "proposed", "propose",
+    "later", "future", "consider", "considering", "suggest", "suggested", "proposed", "propose",
     "confirm", "define", "specify", "resolve", "conflicting", "conflict",
     "versus", "exact", "whether", "clarify", "decision", "decide", "count",
     "counts", "actually", "instead", "rather", "change", "changed", "update",
@@ -79,7 +79,7 @@ _NEGATION_CUE = re.compile(
 )
 _CONDITIONAL_CUE = re.compile(
     r"\b(?:maybe|perhaps|possibly|potentially|optional(?:ly)?|could|might|"
-    r"may|if|unless|when|depending\s+on|subject\s+to|future|later|consider|"
+    r"may|if|unless|when|depending\s+on|subject\s+to|future|later|consider(?:ing)?|"
     r"suggest(?:s|ed)?|propos(?:e|ed)|only\s+if)\b",
     re.IGNORECASE,
 )
@@ -159,6 +159,10 @@ def verify_exact_evidence(request_text: str, evidence: str | None, kind: str) ->
 def verify_missing_evidence(evidence: str | None) -> None:
     if evidence is not None:
         raise ContractValidationError("Missing requirement evidence must be null")
+
+
+class MissingConflictLabel(ContractValidationError):
+    """Both sides were quoted but the unclear item needs an explicit label."""
 
 
 def verify_semantic_support(
@@ -310,10 +314,6 @@ def verify_semantic_support(
             "An explicitly excluded feature cannot be presented as an unresolved positive"
         )
     elif classification == "unclear" and negative_contexts and positive_contexts:
-        if not _describes_conflict(text_lower):
-            raise ContractValidationError(
-                "Conflicting positive and negative mentions must be described as unresolved"
-            )
         evidence_clauses = list(_source_clauses(evidence_lower))
         evidence_has_negative = any(
             _has_local_cue(clause, target_tokens, _NEGATION_CUE)
@@ -327,6 +327,18 @@ def verify_semantic_support(
         if not evidence_has_negative or not evidence_has_positive:
             raise ContractValidationError(
                 "Evidence for a conflict must include both opposing source contexts"
+            )
+
+        if not _describes_conflict(text_lower):
+            # Only label when the same feature occurs on both sides of the quote.
+            for token in target_tokens - {"online", "offline"}:
+                if any(_has_local_cue(c, {token}, _NEGATION_CUE) for c in evidence_clauses) and any(
+                    token in _content_tokens(c) and _has_unqualified_target(c, {token})
+                    for c in evidence_clauses
+                ):
+                    raise MissingConflictLabel("Both opposing contexts need an explicit conflict label")
+            raise ContractValidationError(
+                "Conflicting positive and negative mentions must be described as unresolved"
             )
 
     if category == "responsibility":
@@ -622,7 +634,7 @@ def _cue_direction(cue: str, conditional: bool = False) -> str:
     if not conditional and cue in {"excluded", "unnecessary"}:
         return "both"
     if cue.startswith((
-        "no", "never", "without", "exclude", "avoid", "except", "do not",
+        "no", "never", "without", "exclude", "excluding", "avoid", "except", "do not",
         "does not", "did not", "must not", "should not", "cannot", "can not",
         "don't", "doesn't", "didn't", "mustn't", "shouldn't", "can't", "rather than",
     )):
@@ -732,7 +744,7 @@ _UNDECIDED_STATUS_PATTERN = re.compile(
 _OPTIONAL_ONLY_CUE = re.compile(r"\boptional(?:ly)?\b", re.IGNORECASE)
 _NON_OPTIONAL_CONDITIONAL_CUE = re.compile(
     r"\b(?:maybe|perhaps|possibly|potentially|could|might|may|if|unless|when|"
-    r"depending\s+on|subject\s+to|future|later|consider|suggest(?:s|ed)?|"
+    r"depending\s+on|subject\s+to|future|later|consider(?:ing)?|suggest(?:s|ed)?|"
     r"propos(?:e|ed)|only\s+if)\b",
     re.IGNORECASE,
 )
@@ -740,7 +752,7 @@ _NON_OPTIONAL_CONDITIONAL_CUE = re.compile(
 
 _NON_WHEN_CONDITIONAL_CUE = re.compile(
     r"\b(?:maybe|perhaps|possibly|potentially|optional(?:ly)?|could|might|may|"
-    r"if|unless|depending\s+on|subject\s+to|future|later|consider|"
+    r"if|unless|depending\s+on|subject\s+to|future|later|consider(?:ing)?|"
     r"suggest(?:s|ed)?|propos(?:e|ed)|only\s+if)\b",
     re.IGNORECASE,
 )
@@ -943,6 +955,20 @@ def _clause_conflicts_with_item(
     }
     if not cued_tokens:
         return False
+    # A delivery channel alone is not the subject. Keep bare "online" and
+    # any overlapping feature nouns strict, including "online fee payments".
+    if len(cued_tokens) == 1 and cued_tokens <= {"online", "offline"}:
+        channel = next(iter(cued_tokens))
+        clause_tokens = _content_tokens(clause_lower)
+        if (clause_tokens & target_tokens) == cued_tokens:
+            def modifies_feature(value: str, tokens: set[str]) -> bool:
+                return any(
+                    left == channel and right in tokens - cued_tokens
+                    for left, right in _bigrams_around(value, channel)
+                )
+
+            if modifies_feature(text_lower, target_tokens) and modifies_feature(clause_lower, clause_tokens):
+                return False
     # Single-feature requirements (e.g. "Implement login", "Include payments") stay strict.
     if len(text_tokens) <= 2:
         return True

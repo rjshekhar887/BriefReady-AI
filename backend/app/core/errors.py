@@ -21,6 +21,7 @@ RETRYABLE = {"PROVIDER_TIMEOUT", "PROVIDER_UNAVAILABLE", "INVALID_MODEL_OUTPUT"}
 
 class ContractValidationError(ValueError):
     """A structural or referential contract invariant was violated."""
+    field_path: str = ""
 
 class AppError(Exception):
     """Structured application failure; use only canonical codes."""
