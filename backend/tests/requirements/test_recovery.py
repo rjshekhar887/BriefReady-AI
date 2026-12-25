@@ -181,3 +181,70 @@ async def test_recovery_exhaustion(problem, count, code):
     with pytest.raises(AppError) as exc:
         await run(iter([problem] * 3), calls)
     assert exc.value.code == code and len(calls) == count
+
+
+def test_split_explicit_feature_from_unsettled_details():
+    raw = extraction()
+    raw["confirmed"].pop(0)
+    raw["unclear"][-1] = item(sections[7], kind="decision")
+    groups = normalize_extraction(raw, LMS).requirements
+    assert (
+        groups.confirmed[-1].text == groups.confirmed[-1].evidence == "We need online examinations"
+    )
+    details = groups.unclear[-1]
+    assert (
+        details.text
+        == details.evidence
+        == "the examination duration, grading criteria and question formats have not been decided"
+    )
+
+
+@pytest.mark.parametrize("prefix", ["If funded, we need", "We might need", "We need optional"])
+def test_split_never_promotes_tentative_scope(prefix):
+    text = sections[7].replace("We need", prefix)
+    groups = normalize_extraction(
+        {"confirmed": [], "unclear": [item(text)], "missing": []}, text
+    ).requirements
+    assert not groups.confirmed
+
+
+def test_split_rechecks_contradictions_and_exact_quotes():
+    text = "We need reports, but the report format has not been decided."
+    for source, quote in [(text + " Do not include reports.", text), (text, text + "...")]:
+        with pytest.raises(ContractValidationError):
+            normalize_extraction(
+                {"confirmed": [], "unclear": [item(text, quote)], "missing": []}, source
+            )
+
+
+def test_full_optional_quote_preserves_feature_subject():
+    from app.review.clarifications import feature_subject
+
+    assert (
+        feature_subject("We might need email reminders, but that has not been finalized.")
+        == "email reminders"
+    )
+    assert feature_subject("We might need SMS if funded.") == "We might need SMS if funded"
+
+
+@pytest.mark.asyncio
+async def test_stalled_call_leaves_time_for_fallback():
+    import asyncio
+
+    class Stalled:
+        def __init__(self):
+            self.models = []
+
+        async def extract_json(self, system_prompt, user_prompt, *, model, structured_output):
+            self.models.append(model)
+            if model == "primary":
+                await asyncio.sleep(10)
+            return extraction()
+
+    provider = Stalled()
+    async with asyncio.timeout(4):
+        result = await _analyze_with_provider(
+            LMS, provider, primary_model="primary", fallback_model="backup", timeout_seconds=4
+        )
+    assert provider.models == ["primary", "backup"]
+    assert result.original_request == LMS

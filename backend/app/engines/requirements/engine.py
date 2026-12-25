@@ -87,7 +87,12 @@ async def _invoke_provider(
         "timeout_seconds" in params or any(p.kind == p.VAR_KEYWORD for p in params.values())
     ):
         kwargs["timeout_seconds"] = timeout_seconds
-    return await provider.extract_json(system_prompt, user_prompt, **kwargs)
+    try:
+        # HTTP read timeouts alone do not bound a slowly streaming response.
+        async with asyncio.timeout(timeout_seconds):
+            return await provider.extract_json(system_prompt, user_prompt, **kwargs)
+    except TimeoutError as exc:
+        raise ProviderError("PROVIDER_TIMEOUT") from exc
 
 
 async def analyze_requirements(request_text: str) -> AnalysisResult:
@@ -151,6 +156,11 @@ async def _analyze_with_provider(
             remaining = deadline - monotonic()
             if remaining <= 0:
                 raise ProviderError("PROVIDER_TIMEOUT")
+
+        # Reserve enough of the shared deadline for one stalled-call recovery
+        # and leave a small margin for validation and assembly.
+        if remaining is not None and timeout_seconds is not None and timeout_seconds >= 2:
+            remaining = min(timeout_seconds * 0.55, max(0.01, remaining - 0.25))
 
         if attempt == 0:
             user_prompt = build_extraction_user_prompt(request_text)
