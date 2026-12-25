@@ -1,0 +1,183 @@
+"""Regression cases derived from real production failures, without provider credentials."""
+
+import json
+from pathlib import Path
+
+import httpx
+import pytest
+from pydantic import SecretStr
+
+from app.core.config import Settings
+from app.core.errors import AppError, ContractValidationError
+from app.core.validation import validate_analysis, validate_project
+from app.engines.requirements.engine import _analyze_with_provider
+from app.engines.requirements.normalization import normalize_extraction
+from app.engines.requirements.provider import OpenAICompatibleProvider
+from app.schemas.models import ProjectResult
+
+LMS = json.loads((Path(__file__).parent / "fixtures/lms.json").read_text())["request_text"]
+sections = LMS.split("\n\n")
+
+
+def item(text, evidence=None, kind="deliverable"):
+    return dict(
+        category="functionality",
+        kind=kind,
+        text=text,
+        evidence=evidence or text,
+        reason="From request",
+    )
+
+
+def extraction():
+    return dict(
+        confirmed=[
+            item("online examinations"),
+            item("₹2,50,000", sections[5], "constraint"),
+            item(sections[11], kind="exclusion"),
+        ],
+        unclear=[
+            item("attendance tracking", sections[9], "decision"),
+            item(sections[8]),
+            item("Hindi language support", sections[6]),
+            item("examination duration", sections[7]),
+        ],
+        missing=[],
+    )
+
+
+def test_exact_lms_repeated_feature_and_unrelated_channel():
+    assert len(LMS) == 1353
+    result = normalize_extraction(extraction(), LMS)
+    groups = result.requirements
+    assert groups.confirmed[0].text == "online examinations"
+    assert groups.confirmed[1].text == "₹2,50,000"
+    assert groups.confirmed[2].kind == "exclusion"
+    assert len(groups.unclear) == 4
+    assert groups.unclear[0].text == "Conflict — attendance tracking"
+    assert groups.unclear[0].evidence == sections[9]
+    groups.unclear[0].id = groups.confirmed[0].id
+    with pytest.raises(ContractValidationError, match="Duplicate"):
+        validate_analysis(result, LMS)
+
+
+@pytest.mark.parametrize("text", ["attendance tracking", "Conflict — attendance tracking"])
+def test_one_sided_quote_is_not_repaired(text):
+    raw = extraction()
+    raw["unclear"][0] = item(text, "Student attendance tracking is mandatory.")
+    with pytest.raises(ContractValidationError):
+        normalize_extraction(raw, LMS)
+
+
+@pytest.mark.parametrize(
+    "feature",
+    [
+        "attendance tracking",
+        "online fee payments",
+        "AI-powered personalized learning recommendations",
+    ],
+)
+def test_cannot_promote_excluded_or_uncertain_features(feature):
+    raw = extraction()
+    raw["confirmed"].append(item(feature))
+    with pytest.raises(ContractValidationError):
+        normalize_extraction(raw, LMS)
+
+
+def test_online_channel_exception_does_not_hide_a_payment_conflict():
+    source = "Include online payments. Do not include online fee payments."
+    with pytest.raises(ContractValidationError):
+        normalize_extraction(
+            dict(confirmed=[item("online payments")], unclear=[], missing=[]), source
+        )
+
+
+def test_invalid_reference_rejected():
+    path = Path(__file__).resolve().parents[3] / "contracts/fixtures/project-result.json"
+    result = ProjectResult.model_validate_json(path.read_text())
+    result.deliverables[0].requirement_ids = ["REQ-999"]
+    with pytest.raises(ContractValidationError, match="references"):
+        validate_project(result, result.original_request)
+
+
+async def run(responses, calls):
+    def handle(request):
+        calls.append(json.loads(request.content))
+        answer = next(responses)
+        if isinstance(answer, int):
+            return httpx.Response(answer, json={"error": "redacted"})
+        if answer == "timeout":
+            raise httpx.ReadTimeout("timeout")
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {"content": answer},
+                        "finish_reason": "length" if answer == "cut" else "stop",
+                    }
+                ]
+            },
+        )
+
+    settings = Settings(
+        llm_base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
+        llm_model="gemini-test",
+        llm_api_key=SecretStr("test"),
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        return await _analyze_with_provider(
+            LMS, OpenAICompatibleProvider(settings, client), timeout_seconds=30
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("problem", ["cut", "{", "timeout", 503, "missing", "enum", "one_side"])
+async def test_gemini_recovery(problem):
+    raw = extraction()
+    if problem == "missing":
+        del raw["confirmed"][0]["reason"]
+    elif problem == "enum":
+        raw["confirmed"][0]["kind"] = "unsupported"
+    elif problem == "one_side":
+        raw["unclear"][0]["evidence"] = "attendance tracking"
+    else:
+        raw = None
+    calls = []
+    result = await run(
+        iter(
+            [
+                json.dumps(raw) if raw else problem,
+                "\ufeff```json\n" + json.dumps(extraction()) + "\n```",
+            ]
+        ),
+        calls,
+    )
+    assert result.original_request == LMS and len(calls) == 2
+    assert calls[0]["max_tokens"] >= 16384
+    fmt = calls[0]["response_format"]
+    assert fmt["type"] == "json_schema"
+    assert fmt["json_schema"]["schema"]["required"] == ["confirmed", "unclear", "missing"]
+    feedback = calls[1]["messages"][1]["content"]
+    if problem in ("missing", "enum"):
+        assert "confirmed.0." in feedback
+    if problem == "one_side":
+        assert "unclear.0" in feedback and "both sides" in feedback
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("problem", "count", "code"),
+    [
+        (400, 1, "PROVIDER_UNAVAILABLE"),
+        (429, 1, "PROVIDER_UNAVAILABLE"),
+        (403, 1, "PROVIDER_UNAVAILABLE"),
+        ("cut", 2, "INVALID_MODEL_OUTPUT"),
+        ("timeout", 2, "PROVIDER_TIMEOUT"),
+    ],
+)
+async def test_recovery_exhaustion(problem, count, code):
+    calls = []
+    with pytest.raises(AppError) as exc:
+        await run(iter([problem] * 3), calls)
+    assert exc.value.code == code and len(calls) == count
