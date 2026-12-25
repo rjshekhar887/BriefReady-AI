@@ -145,8 +145,8 @@ def questions_for(base: AnalysisResult) -> list[Decision]:
             item.text.strip(), re.IGNORECASE,
         )
         if (
-            open_details and not _is_conflict(item) and item.category == "functionality"
-            and re.search(r"\b(?:rules|limits|settings|details|criteria|formats|thresholds|requirements)\b",
+            open_details and not _is_conflict(item)
+            and re.search(r"\b(?:rules|limits|settings|details|criteria|formats|thresholds|requirements|responsibilities|hours|period)\b",
                           open_details.group(1), re.IGNORECASE)
         ):
             text = f"Could you specify {open_details.group(1)}?"

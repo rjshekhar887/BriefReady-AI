@@ -134,3 +134,13 @@ async def test_missing_item_patch_can_retain_label_without_unrelated_quote():
     result = await _analyze_with_provider(source, Provider())
     assert result.requirements.confirmed[0].text == source
     assert result.requirements.missing[0].evidence is None
+
+
+def test_deadline_does_not_answer_unrelated_duration():
+    source = "Deliver by March 1, 2028."
+    data = raw(dict(item(source, "constraint"), category="timeline"))
+    data["missing"] = [dict(item("Backup retention period", "decision"), category="timeline", evidence=None)]
+    result = normalize_extraction(data, source)
+    questions = generate_clarification_questions(result)
+    assert len(questions) == 1
+    assert "retention period" in questions[0].text
