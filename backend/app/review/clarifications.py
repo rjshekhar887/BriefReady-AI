@@ -139,6 +139,13 @@ def questions_for(base: AnalysisResult) -> list[Decision]:
             )
         ):
             text = f"Should we include {feature_subject(item.text)} in the initial release?"
+        # Ask for the unsettled settings instead of re-opening confirmed scope.
+        open_details = re.fullmatch(
+            r"(.+?) (?:are undecided|remain open|have not (?:yet )?been (?:decided|defined|finalized))\.?",
+            item.text.strip(), re.IGNORECASE,
+        )
+        if open_details and not _is_conflict(item) and item.category=="functionality":
+            text = f"Could you specify {open_details.group(1)}?"
         decisions.append(Decision(**{**q.model_dump(), "text": text}))
     return decisions
 
