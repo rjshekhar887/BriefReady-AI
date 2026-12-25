@@ -1,3 +1,5 @@
+import type { Answers, Review } from "../types/review";
+import { validTrace } from "../components/requirement-analysis/Source";
 import type {
   ErrorCode,
   ErrorResponse,
@@ -26,13 +28,7 @@ const categories: RequirementCategory[] = [
   "deployment",
   "other",
 ];
-const kinds: RequirementKind[] = [
-  "deliverable",
-  "constraint",
-  "exclusion",
-  "decision",
-  "context",
-];
+const kinds: RequirementKind[] = ["deliverable", "constraint", "exclusion", "decision", "context"];
 const sectionKeys: SectionKey[] = [
   "objective",
   "scope",
@@ -69,8 +65,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function hasExactKeys(value: Record<string, unknown>, keys: string[]): boolean {
   const actual = Object.keys(value).sort();
   return (
-    actual.length === keys.length &&
-    actual.every((key, index) => key === [...keys].sort()[index])
+    actual.length === keys.length && actual.every((key, index) => key === [...keys].sort()[index])
   );
 }
 
@@ -79,11 +74,7 @@ function isNonblank(value: unknown): value is string {
 }
 
 function isStringArray(value: unknown): value is string[] {
-  return (
-    Array.isArray(value) &&
-    value.every(isNonblank) &&
-    new Set(value).size === value.length
-  );
+  return Array.isArray(value) && value.every(isNonblank) && new Set(value).size === value.length;
 }
 
 function isRequirement(value: unknown): value is Requirement {
@@ -104,11 +95,7 @@ function isRequirement(value: unknown): value is Requirement {
 }
 
 function isErrorResponse(value: unknown): value is ErrorResponse {
-  if (
-    !isRecord(value) ||
-    !hasExactKeys(value, ["error"]) ||
-    !isRecord(value.error)
-  ) {
+  if (!isRecord(value) || !hasExactKeys(value, ["error"]) || !isRecord(value.error)) {
     return false;
   }
   const error = value.error;
@@ -127,7 +114,7 @@ function isErrorResponse(value: unknown): value is ErrorResponse {
   );
 }
 
-function isProjectResult(value: unknown): value is ProjectResult {
+function isProjectResult(value: unknown, answered = new Set<string>()): value is ProjectResult {
   if (
     !isRecord(value) ||
     !hasExactKeys(value, [
@@ -167,10 +154,7 @@ function isProjectResult(value: unknown): value is ProjectResult {
   if (new Set(requirementIds).size !== requirementIds.length) return false;
 
   for (const requirement of requirements) {
-    if (
-      requirement.evidence !== null &&
-      !value.original_request.includes(requirement.evidence)
-    ) {
+    if (requirement.evidence !== null && !value.original_request.includes(requirement.evidence)) {
       return false;
     }
   }
@@ -179,7 +163,7 @@ function isProjectResult(value: unknown): value is ProjectResult {
   const unclear = value.requirements.unclear;
   const missing = value.requirements.missing;
   for (const requirement of confirmed) {
-    if (requirement.evidence === null) return false;
+    if (requirement.evidence === null && !answered.has(requirement.id)) return false;
   }
   for (const requirement of unclear) {
     if (requirement.evidence === null) return false;
@@ -205,9 +189,7 @@ function isProjectResult(value: unknown): value is ProjectResult {
         !isNonblank(item.text) ||
         !isStringArray(item.requirement_ids) ||
         item.requirement_ids.length === 0 ||
-        item.requirement_ids.some(
-          (id) => !confirmed.some((requirement) => requirement.id === id),
-        )
+        item.requirement_ids.some((id) => !confirmed.some((requirement) => requirement.id === id))
       ) {
         return null;
       }
@@ -233,8 +215,7 @@ function isProjectResult(value: unknown): value is ProjectResult {
       item.requirement_ids.some(
         (id) =>
           !confirmed.some(
-            (requirement) =>
-              requirement.id === id && requirement.kind === "deliverable",
+            (requirement) => requirement.id === id && requirement.kind === "deliverable",
           ),
       ) ||
       deliverableIds.has(item.id)
@@ -292,19 +273,35 @@ export async function analyzeRequest(
   timeoutMs?: number,
 ): Promise<ProjectResult> {
   if (!isNonblank(requestText)) {
-    throw new ApiError(
-      "INVALID_INPUT",
-      "Enter a nonblank project request.",
-      false,
-    );
+    throw new ApiError("INVALID_INPUT", "Enter a nonblank project request.", false);
   }
   if (getUnicodeLength(requestText) > 10_000) {
+    throw new ApiError("INVALID_INPUT", "The request must be at most 10,000 characters.", false);
+  }
+  const payload = await post(
+    "/api/v1/analyze",
+    { request_text: requestText },
+    externalSignal,
+    timeoutMs,
+  );
+  if (!isProjectResult(payload)) {
     throw new ApiError(
-      "INVALID_INPUT",
-      "The request must be at most 10,000 characters.",
-      false,
+      "INVALID_MODEL_OUTPUT",
+      "The server returned a response that does not match the project contract.",
+      true,
     );
   }
+  if (payload.original_request !== requestText) {
+    throw new ApiError(
+      "INVALID_MODEL_OUTPUT",
+      "The server returned analysis for a different request.",
+      true,
+    );
+  }
+  return payload;
+}
+
+async function post(path: string, body: unknown, externalSignal?: AbortSignal, timeoutMs?: number) {
   const baseUrl = getApiBaseUrl();
   const effectiveTimeoutMs = timeoutMs ?? getApiTimeoutMs();
   const controller = new AbortController();
@@ -318,10 +315,10 @@ export async function analyzeRequest(
   externalSignal?.addEventListener("abort", abortFromCaller);
 
   try {
-    const response = await fetch(`${baseUrl}/api/v1/analyze`, {
+    const response = await fetch(`${baseUrl}${path}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ request_text: requestText }),
+      body: JSON.stringify(body),
       signal: controller.signal,
     });
 
@@ -329,62 +326,203 @@ export async function analyzeRequest(
     try {
       payload = await response.json();
     } catch {
-      throw new ApiError(
-        "INVALID_MODEL_OUTPUT",
-        "The server returned an invalid response.",
-        true,
-      );
+      throw new ApiError("INVALID_MODEL_OUTPUT", "The server returned an invalid response.", true);
     }
 
     if (!response.ok) {
       if (isErrorResponse(payload)) {
-        throw new ApiError(
-          payload.error.code,
-          payload.error.message,
-          payload.error.retryable,
-        );
+        throw new ApiError(payload.error.code, payload.error.message, payload.error.retryable);
       }
-      throw new ApiError(
-        "INTERNAL_ERROR",
-        "The server returned an unexpected error.",
-        false,
-      );
+      throw new ApiError("INTERNAL_ERROR", "The server returned an unexpected error.", false);
     }
 
-    if (!isProjectResult(payload)) {
-      throw new ApiError(
-        "INVALID_MODEL_OUTPUT",
-        "The server returned a response that does not match the project contract.",
-        true,
-      );
-    }
-    if (payload.original_request !== requestText) {
-      throw new ApiError(
-        "INVALID_MODEL_OUTPUT",
-        "The server returned analysis for a different request.",
-        true,
-      );
-    }
     return payload;
   } catch (error) {
     if (externalSignal?.aborted) {
       throw new DOMException("Request aborted", "AbortError");
     }
     if (timedOut) {
-      throw new ApiError(
-        "PROVIDER_TIMEOUT",
-        "The analysis took too long. Please try again.",
-        true,
-      );
+      throw new ApiError("PROVIDER_TIMEOUT", "The analysis took too long. Please try again.", true);
     }
     if (error instanceof ApiError) throw error;
-    throw new ApiError(
-      "PROVIDER_UNAVAILABLE",
-      "The analysis service could not be reached.",
-      true,
-    );
+    throw new ApiError("PROVIDER_UNAVAILABLE", "The analysis service could not be reached.", true);
   } finally {
     window.clearTimeout(timeout);
     externalSignal?.removeEventListener("abort", abortFromCaller);
   }
+}
+
+function validateReview(
+  payload: unknown,
+  text: string,
+  answers: Answers,
+  previous?: Review,
+): Review {
+  const invalid = new ApiError(
+    "INVALID_MODEL_OUTPUT",
+    "Review validation failed. Your previous draft is unchanged.",
+    true,
+  );
+  try {
+    const data = payload as Omit<Review, "original_request">;
+    const { base, signature, decisions, traces, assessment, ...project } = data;
+    if (
+      base.original_request !== text ||
+      !/^[a-f0-9]{64}$/.test(signature) ||
+      (previous &&
+        (previous.signature !== signature ||
+          JSON.stringify(base) !== JSON.stringify(previous.base)))
+    )
+      throw invalid;
+    const result = { ...project, original_request: text };
+    const resolved = new Set(
+      decisions.filter((q) => q.status === "resolved").flatMap((q) => q.requirement_ids),
+    );
+    if (!isProjectResult(result, resolved)) throw invalid;
+    const baseConfirmed = new Set(base.requirements.confirmed.map((r) => r.id));
+    if (
+      result.requirements.confirmed.some((r) => !baseConfirmed.has(r.id) && !resolved.has(r.id)) ||
+      base.requirements.confirmed.some(
+        (r) =>
+          !result.requirements.confirmed.some(
+            (c) => c.id === r.id && c.text === r.text && c.kind === r.kind,
+          ),
+      ) ||
+      base.requirements.missing.some((r) => r.evidence !== null) ||
+      [...base.requirements.confirmed, ...base.requirements.unclear].some((r) => !r.evidence)
+    )
+      throw invalid;
+    const original = [
+      ...base.requirements.confirmed,
+      ...base.requirements.unclear,
+      ...base.requirements.missing,
+    ];
+    const current = [
+      ...result.requirements.confirmed,
+      ...result.requirements.unclear,
+      ...result.requirements.missing,
+    ];
+    if (
+      original.length !== current.length ||
+      traces.length !== current.length ||
+      original.some(
+        (r) =>
+          !isRequirement(r) ||
+          current.find((c) => c.id === r.id)?.evidence !== r.evidence ||
+          !validTrace(text, r, traces.find((t) => t.requirement_id === r.id)!),
+      )
+    )
+      throw invalid;
+    for (const item of current) {
+      const before = original.find((r) => r.id === item.id)!;
+      if (item.category !== before.category) throw invalid;
+      if (!resolved.has(item.id)) {
+        if (item.text !== before.text || item.kind !== before.kind || item.reason !== before.reason)
+          throw invalid;
+        continue;
+      }
+      const answer = decisions.find((q) => q.requirement_ids.includes(item.id))?.answer;
+      const statement = answer?.trim().replace(/\.$/, "").trim();
+      const label = item.category[0].toUpperCase() + item.category.slice(1);
+      if (!statement || (item.text !== statement && item.text !== label + " — " + statement))
+        throw invalid;
+    }
+    const ids = new Set(original.map((r) => r.id));
+    const linked = decisions.flatMap((q) => q.requirement_ids);
+    if (
+      new Set(linked).size !== linked.length ||
+      result.questions.length !== decisions.filter((q) => q.status !== "resolved").length
+    )
+      throw invalid;
+    if (
+      ids.size !== original.length ||
+      new Set(decisions.map((q) => q.id)).size !== decisions.length ||
+      !decisions.every(
+        (q) =>
+          isNonblank(q.id) &&
+          isNonblank(q.text) &&
+          isNonblank(q.explanation) &&
+          q.source === "client_answer" &&
+          q.answer === (answers[q.id] ?? null) &&
+          ["high", "medium", "low"].includes(q.priority) &&
+          isStringArray(q.conflict_ids) &&
+          isStringArray(q.requirement_ids) &&
+          q.requirement_ids.length > 0 &&
+          q.requirement_ids.every((id) => ids.has(id) && !baseConfirmed.has(id)) &&
+          q.conflict_ids.every((id) => ids.has(id)) &&
+          (q.answer
+            ? ["resolved", "unresolved", "conflict"].includes(q.status)
+            : q.status === "unanswered") &&
+          (q.status === "resolved"
+            ? q.requirement_ids.every((id) =>
+                result.requirements.confirmed.some((r) => r.id === id),
+              )
+            : result.questions.some(
+                (item) =>
+                  item.id === q.id &&
+                  item.priority === q.priority &&
+                  item.text === q.text &&
+                  item.requirement_ids.join() === q.requirement_ids.join(),
+              )),
+      ) ||
+      Object.keys(answers).some((id) => !decisions.some((q) => q.id === id))
+    )
+      throw invalid;
+    if (
+      previous &&
+      (previous.decisions.length !== decisions.length ||
+        previous.decisions.some(
+          (q, i) =>
+            q.id !== decisions[i].id ||
+            q.text !== decisions[i].text ||
+            q.requirement_ids.join() !== decisions[i].requirement_ids.join(),
+        ))
+    )
+      throw invalid;
+    const { score, blockers, risks } = assessment;
+    const weights = { critical: 16, high: 6, moderate: 3, minor: 1 };
+    // Python round() breaks exact ties toward the nearest even integer.
+    const raw = 2500 / (25 + risks.reduce((sum, risk) => sum + risk.weight, 0));
+    const rounded = Math.round(raw);
+    const expected = original.length ? rounded - (rounded - raw === 0.5 ? rounded % 2 : 0) : null;
+    if (
+      score !== expected ||
+      result.questions.some(
+        (q) =>
+          !risks.some(
+            (r) =>
+              r.question_id === q.id &&
+              q.requirement_ids.every((id) => r.requirement_ids.includes(id)),
+          ),
+      ) ||
+      new Set(risks.map((r) => r.question_id)).size !== risks.length ||
+      (score !== null && (!Number.isInteger(score) || score < 0 || score > 100)) ||
+      blockers !== risks.filter((r) => r.severity === "critical").length ||
+      !risks.every(
+        (r) =>
+          ["critical", "high", "moderate", "minor"].includes(r.severity) &&
+          ["open", "conflict"].includes(r.status) &&
+          r.weight === weights[r.severity] &&
+          [r.title, r.explanation, r.impact, r.action].every(isNonblank) &&
+          isStringArray(r.requirement_ids) &&
+          r.requirement_ids.every((id) => ids.has(id)) &&
+          (r.question_id === null || result.questions.some((q) => q.id === r.question_id)),
+      )
+    )
+      throw invalid;
+    return { ...data, original_request: text };
+  } catch {
+    throw invalid;
+  }
+}
+
+export async function analyzeReview(text: string, signal?: AbortSignal) {
+  return validateReview(await post("/api/v2/analyze", { request_text: text }, signal), text, {});
+}
+
+export async function regenerateReview(previous: Review, answers: Answers, signal: AbortSignal) {
+  const { base, signature } = previous;
+  const entries = Object.entries(answers).map(([question_id, answer]) => ({ question_id, answer }));
+  const response = await post("/api/v2/regenerate", { base, signature, answers: entries }, signal);
+  return validateReview(response, previous.original_request, answers, previous);
 }

@@ -1,0 +1,91 @@
+{
+  "original_request": "Build a modern college event management website using React and FastAPI with PostgreSQL.\n\nStudents should be able to register for events, view schedules, and receive confirmation emails.\n\nAdministrators should be able to manage events and export participant lists.\n\nOur maximum budget is ₹50,000, and the project must be delivered by January 30, 2027. We will provide the college logo and event information.\n\nDo not include online payments, live video streaming, or native mobile applications.\n\nWe might need QR-based attendance tracking, but that has not been finalized.",
+  "requirements": {
+    "confirmed": [
+      {
+        "id": "REQ-001",
+        "category": "scope",
+        "kind": "deliverable",
+        "text": "Build a modern college event management website",
+        "evidence": "Build a modern college event management website",
+        "reason": "Explicit project goal."
+      },
+      {
+        "id": "REQ-002",
+        "category": "technical",
+        "kind": "constraint",
+        "text": "Use React and FastAPI with PostgreSQL",
+        "evidence": "using React and FastAPI with PostgreSQL",
+        "reason": "Explicit technology stack requirements."
+      },
+      {
+        "id": "REQ-003",
+        "category": "functionality",
+        "kind": "deliverable",
+        "text": "Students should be able to register for events, view schedules, and receive confirmation emails",
+        "evidence": "Students should be able to register for events, view schedules, and receive confirmation emails.",
+        "reason": "Explicit student-facing functionality."
+      },
+      {
+        "id": "REQ-004",
+        "category": "functionality",
+        "kind": "deliverable",
+        "text": "Administrators should be able to manage events and export participant lists",
+        "evidence": "Administrators should be able to manage events and export participant lists.",
+        "reason": "Explicit administrator-facing functionality."
+      },
+      {
+        "id": "REQ-005",
+        "category": "budget",
+        "kind": "constraint",
+        "text": "Maximum budget is ₹50,000",
+        "evidence": "Our maximum budget is ₹50,000",
+        "reason": "Explicit financial constraint."
+      },
+      {
+        "id": "REQ-006",
+        "category": "timeline",
+        "kind": "constraint",
+        "text": "Project must be delivered by January 30, 2027",
+        "evidence": "the project must be delivered by January 30, 2027.",
+        "reason": "Explicit deadline."
+      },
+      {
+        "id": "REQ-007",
+        "category": "responsibility",
+        "kind": "deliverable",
+        "text": "Client will provide the college logo and event information",
+        "evidence": "We will provide the college logo and event information.",
+        "reason": "Explicit client responsibility."
+      },
+      {
+        "id": "REQ-008",
+        "category": "scope",
+        "kind": "exclusion",
+        "text": "Do not include online payments, live video streaming, or native mobile applications.",
+        "evidence": "Do not include online payments, live video streaming, or native mobile applications.",
+        "reason": "Explicit scope exclusions."
+      }
+    ],
+    "unclear": [
+      {
+        "id": "REQ-009",
+        "category": "functionality",
+        "kind": "decision",
+        "text": "QR-based attendance tracking needs finalization",
+        "evidence": "We might need QR-based attendance tracking, but that has not been finalized.",
+        "reason": "The feature is mentioned as a possibility but is not confirmed."
+      }
+    ],
+    "missing": [
+      {
+        "id": "REQ-010",
+        "category": "deployment",
+        "kind": "decision",
+        "text": "Hosting platform",
+        "evidence": null,
+        "reason": "No hosting or infrastructure provider specified."
+      }
+    ]
+  }
+}

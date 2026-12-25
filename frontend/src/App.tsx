@@ -16,13 +16,13 @@ import { RequestInput } from "./components/request-input/RequestInput";
 import { ConfirmDialog } from "./components/ui/ConfirmDialog";
 import { CopyButton } from "./components/ui/CopyButton";
 import { useAnalysis } from "./hooks/useAnalysis";
-import type { ProjectResult } from "./types/contracts";
-import {
-  createProjectDraft,
-  isProjectDraftDirty,
-  type ProjectDraft,
-} from "./types/draft";
-import { formatCompleteOutput } from "./utils/formatters";
+import type { Review } from "./types/review";
+import { Readiness } from "./components/Readiness";
+import { AnswersPanel } from "./components/clarification-questions/AnswersPanel";
+import { analyzeReview } from "./services/api";
+import { useRegeneration } from "./hooks/useRegeneration";
+import { createProjectDraft, isProjectDraftDirty, type ProjectDraft } from "./types/draft";
+import { formatReview } from "./utils/formatters";
 import { getUnicodeLength } from "./utils/text";
 
 type TabKey = "analysis" | "brief" | "deliverables" | "questions";
@@ -41,38 +41,40 @@ const tabs: Array<{
 export default function App() {
   const [input, setInput] = useState("");
   const [inputError, setInputError] = useState<string | null>(null);
-  const [generatedResult, setGeneratedResult] =
-    useState<ProjectResult | null>(null);
+  const [generatedResult, setGeneratedResult] = useState<Review | null>(null);
   const [draft, setDraft] = useState<ProjectDraft | null>(null);
   const [activeTab, setActiveTab] = useState<TabKey>("analysis");
   const [confirmAction, setConfirmAction] = useState<
-    "analyze" | "retry" | "clear" | null
+    "analyze" | "retry" | "clear" | "regenerate" | null
   >(null);
-  const analysis = useAnalysis();
-
-  useEffect(() => {
-    if (!analysis.result) return;
-    setGeneratedResult(analysis.result);
-    setDraft(createProjectDraft(analysis.result));
+  const analysis = useAnalysis(analyzeReview);
+  const [target, setTarget] = useState<string>();
+  const [navigation, setNavigation] = useState(0);
+  function display(result: Review) {
+    setGeneratedResult(result);
+    setDraft(createProjectDraft(result));
+    setTarget(undefined);
     setActiveTab("analysis");
+    requestAnimationFrame(() => document.getElementById("workspace-heading")?.scrollIntoView?.());
+  }
+  const workflow = useRegeneration(analysis.result, display);
+  const busy = analysis.status === "loading" || workflow.busy;
+  const hasAnswers =
+    Object.values(workflow.answers).some(Boolean) ||
+    generatedResult?.decisions.some((q) => q.answer);
+  useEffect(() => {
+    if (analysis.result) display(analysis.result);
   }, [analysis.result]);
 
   const baselineDraft = useMemo(
     () => (generatedResult ? createProjectDraft(generatedResult) : null),
     [generatedResult],
   );
-  const draftDirty =
-    draft && baselineDraft
-      ? isProjectDraftDirty(draft, baselineDraft)
-      : false;
-  const stale =
-    Boolean(generatedResult) && input !== analysis.analyzedRequest;
+  const draftDirty = draft && baselineDraft ? isProjectDraftDirty(draft, baselineDraft) : false;
+  const stale = Boolean(generatedResult) && input !== analysis.analyzedRequest;
 
   const completeOutput = useMemo(
-    () =>
-      generatedResult && draft
-        ? formatCompleteOutput(generatedResult, draft)
-        : "",
+    () => (generatedResult && draft ? formatReview(generatedResult, draft) : ""),
     [generatedResult, draft],
   );
 
@@ -86,8 +88,8 @@ export default function App() {
       setInputError("The request must be at most 10,000 characters.");
       return;
     }
-    if (analysis.status === "loading") return;
-    if (draftDirty) {
+    if (busy) return;
+    if (draftDirty || hasAnswers) {
       setConfirmAction("analyze");
       return;
     }
@@ -96,7 +98,7 @@ export default function App() {
   };
 
   const runRetry = () => {
-    if (draftDirty) {
+    if (draftDirty || hasAnswers) {
       setConfirmAction("retry");
       return;
     }
@@ -104,7 +106,10 @@ export default function App() {
   };
 
   const confirmPendingAction = () => {
-    if (confirmAction === "analyze") {
+    if (confirmAction === "regenerate" && generatedResult) {
+      setConfirmAction(null);
+      void workflow.submit(generatedResult);
+    } else if (confirmAction === "analyze") {
       setConfirmAction(null);
       setInputError(null);
       void analysis.analyze(input);
@@ -136,23 +141,19 @@ export default function App() {
   const resetDeliverables = () => {
     if (!generatedResult) return;
     const fresh = createProjectDraft(generatedResult);
-    setDraft((current) =>
-      current ? { ...current, deliverables: fresh.deliverables } : current,
-    );
+    setDraft((current) => (current ? { ...current, deliverables: fresh.deliverables } : current));
   };
 
   const resetQuestions = () => {
     if (!generatedResult) return;
     const fresh = createProjectDraft(generatedResult);
-    setDraft((current) =>
-      current ? { ...current, questions: fresh.questions } : current,
-    );
+    setDraft((current) => (current ? { ...current, questions: fresh.questions } : current));
   };
 
   return (
     <div className="min-h-screen bg-canvas text-slate-900">
       <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-4 sm:px-6 lg:px-8">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6 lg:px-8">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm">
               <ShieldCheck className="h-5 w-5" aria-hidden="true" />
@@ -163,10 +164,7 @@ export default function App() {
             </div>
           </div>
           {generatedResult && draft && (
-            <CopyButton
-              text={completeOutput}
-              label="Copy complete review"
-            />
+            <CopyButton text={completeOutput} label="Copy complete review" />
           )}
         </div>
       </header>
@@ -183,6 +181,7 @@ export default function App() {
             if (input) setConfirmAction("clear");
           }}
           loading={analysis.status === "loading"}
+          regenerating={workflow.busy}
           error={inputError}
           stale={stale}
         />
@@ -209,6 +208,7 @@ export default function App() {
             {analysis.error.retryable && (
               <button
                 type="button"
+                disabled={busy}
                 onClick={runRetry}
                 className="rounded-md bg-white px-3 py-1.5 text-xs font-bold text-red-800 shadow-sm hover:bg-red-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
               >
@@ -222,11 +222,9 @@ export default function App() {
           <section className="mt-8" aria-labelledby="workspace-heading">
             <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
               <div>
-                <p className="text-sm font-semibold text-indigo-700">
-                  Analysis workspace
-                </p>
+                <p className="text-sm font-semibold text-indigo-700">Analysis workspace</p>
                 <h2 id="workspace-heading" className="mt-1 text-2xl font-bold text-ink">
-                  Review, edit and copy the project output
+                  Review your project scope
                 </h2>
               </div>
               {stale && (
@@ -236,8 +234,35 @@ export default function App() {
               )}
             </div>
 
+            {workflow.summary && (
+              <p
+                role="status"
+                className={`mb-4 rounded-xl p-4 text-sm font-semibold ${generatedResult.assessment.blockers ? "bg-amber-50 text-amber-900" : "bg-emerald-50 text-emerald-900"}`}
+              >
+                {workflow.summary}
+              </p>
+            )}
+            <Readiness
+              assessment={generatedResult.assessment}
+              navigate={(mode, id) => {
+                setNavigation((n) => n + 1);
+                setActiveTab(mode);
+                setTarget(mode === "analysis" ? id : undefined);
+                requestAnimationFrame(() => {
+                  const field = document.getElementById(
+                    (mode === "analysis" ? "trace-" : "answer-") + id,
+                  );
+                  field?.focus();
+                  field?.scrollIntoView?.({ block: "center" });
+                });
+              }}
+            />
             <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white p-1">
-              <div role="tablist" aria-label="Project output sections" className="flex min-w-max gap-1">
+              <div
+                role="tablist"
+                aria-label="Project output sections"
+                className="grid grid-cols-2 gap-1 md:flex md:flex-wrap"
+              >
                 {tabs.map((tab) => {
                   const Icon = tab.icon;
                   return (
@@ -246,7 +271,7 @@ export default function App() {
                       role="tab"
                       aria-selected={activeTab === tab.key}
                       onClick={() => setActiveTab(tab.key)}
-                      className={`inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
+                      className={`inline-flex items-center justify-center gap-2 rounded-lg px-2 py-2 text-xs font-semibold transition sm:px-3 sm:text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
                         activeTab === tab.key
                           ? "bg-indigo-600 text-white"
                           : "text-slate-600 hover:bg-slate-100"
@@ -260,16 +285,26 @@ export default function App() {
               </div>
             </div>
 
-            <div className="mt-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
+            <div className="mt-5 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-7">
               {activeTab === "analysis" && (
-                <RequirementWorkspace result={generatedResult} />
+                <RequirementWorkspace
+                  key={generatedResult.signature + navigation}
+                  result={generatedResult}
+                  traces={generatedResult.traces}
+                  initial={target}
+                  answers={Object.fromEntries(
+                    generatedResult.decisions.flatMap((q) =>
+                      q.answer ? q.requirement_ids.map((id) => [id, q.answer!]) : [],
+                    ),
+                  )}
+                />
               )}
               {activeTab === "brief" && (
                 <BriefEditor
                   draft={draft}
                   onChange={setDraft}
                   onReset={resetBrief}
-                  disabled={analysis.status === "loading"}
+                  disabled={busy}
                 />
               )}
               {activeTab === "deliverables" && (
@@ -277,16 +312,28 @@ export default function App() {
                   draft={draft}
                   onChange={setDraft}
                   onReset={resetDeliverables}
-                  disabled={analysis.status === "loading"}
+                  disabled={busy}
                 />
               )}
               {activeTab === "questions" && (
-                <QuestionsEditor
-                  draft={draft}
-                  onChange={setDraft}
-                  onReset={resetQuestions}
-                  disabled={analysis.status === "loading"}
-                />
+                <>
+                  <AnswersPanel
+                    result={generatedResult}
+                    workflow={workflow}
+                    disabled={busy}
+                    submit={() =>
+                      draftDirty
+                        ? setConfirmAction("regenerate")
+                        : void workflow.submit(generatedResult)
+                    }
+                  />
+                  <QuestionsEditor
+                    draft={draft}
+                    onChange={setDraft}
+                    onReset={resetQuestions}
+                    disabled={busy}
+                  />
+                </>
               )}
             </div>
           </section>
@@ -296,25 +343,31 @@ export default function App() {
       <ConfirmDialog
         open={confirmAction !== null}
         title={
-          confirmAction === "clear"
-            ? "Clear the request?"
-            : confirmAction === "retry"
-              ? "Retry the analysis?"
-            : "Analyze a new request?"
+          confirmAction === "regenerate"
+            ? "Replace edited drafts?"
+            : confirmAction === "clear"
+              ? "Clear the request?"
+              : confirmAction === "retry"
+                ? "Retry the analysis?"
+                : "Analyze a new request?"
         }
         description={
-          confirmAction === "clear"
-            ? "Your current request text will be removed."
-            : confirmAction === "retry"
-              ? "Your current unsaved draft edits and deletions will be replaced only after the retry succeeds."
-            : "Your current unsaved draft edits and deletions will be replaced only after the new analysis succeeds."
+          confirmAction === "regenerate"
+            ? "Regeneration replaces manual edits and checklist progress only after success. Your client answers are kept."
+            : confirmAction === "clear"
+              ? "Your current request text will be removed."
+              : confirmAction === "retry"
+                ? "Your current unsaved draft edits and deletions, including any client answers, will be replaced only after the retry succeeds."
+                : "Your current unsaved draft edits and deletions, including any client answers, will be replaced only after the new analysis succeeds."
         }
         confirmLabel={
-          confirmAction === "clear"
-            ? "Clear request"
-            : confirmAction === "retry"
-              ? "Retry analysis"
-              : "Analyze new request"
+          confirmAction === "regenerate"
+            ? "Replace drafts"
+            : confirmAction === "clear"
+              ? "Clear request"
+              : confirmAction === "retry"
+                ? "Retry analysis"
+                : "Analyze new request"
         }
         onConfirm={confirmPendingAction}
         onCancel={() => setConfirmAction(null)}

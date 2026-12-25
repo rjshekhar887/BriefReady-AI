@@ -2,17 +2,18 @@
 
 import re
 
-from app.schemas.models import AnalysisResult, Deliverable
+from app.schemas.models import AnalysisResult, Deliverable, RequirementGroups
 
 
 def _deduplication_key(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip().casefold()
 
 
-def generate_deliverables(analysis: AnalysisResult) -> list[Deliverable]:
+def generate_deliverables(analysis: AnalysisResult | RequirementGroups) -> list[Deliverable]:
     grouped: dict[str, tuple[str, list[str]]] = {}
 
-    for requirement in analysis.requirements.confirmed:
+    groups = analysis.requirements if isinstance(analysis, AnalysisResult) else analysis
+    for requirement in groups.confirmed:
         if requirement.kind != "deliverable":
             continue
 

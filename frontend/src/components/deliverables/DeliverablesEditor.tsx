@@ -108,7 +108,7 @@ export function DeliverablesEditor({
                     ? "User draft — not AI-confirmed"
                     : item.edited
                       ? "Edited draft"
-                      : "AI-generated"}
+                      : "Generated from requirements"}
                 </p>
               </div>
               <button

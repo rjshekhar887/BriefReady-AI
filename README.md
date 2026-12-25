@@ -1,11 +1,21 @@
 # BriefReady AI
 
 **Clarity before you build.**  
-CodeUnited India 2026 · Round 2 · [MIT License](LICENSE)
+CodeUnited India 2026 · Round 3 candidate · [MIT License](LICENSE)
 
 BriefReady AI converts informal client requests into an evidence-grounded project brief, actionable deliverables and prioritized clarification questions. It separates confirmed commitments from unclear or missing decisions instead of silently inventing scope.
 
-## Live demo
+## Round 3 review workflow
+
+- **Interactive Evidence Tracing** lets you select a requirement and return to its exact passage, with ambiguity and missing evidence shown explicitly.
+- **Client Clarification and Brief Regeneration** lets you answer generated questions, review decisions and update the brief and deliverables while retaining the source.
+- **Project Readiness and Scope Risk Assessment** links each weighted risk to its evidence or next decision. Regenerate to see what changed.
+
+[Judge walkthrough](docs/judges.md) · [Implementation report, rubric, v2 schema and release steps](docs/round3.md) · [Initial plan](docs/round3-plan.md)
+
+The React workspace uses POST /api/v2/analyze and POST /api/v2/regenerate. See /api/v2/docs on a running candidate backend. The frozen v1 service remains available. Answers are session-only. Unsupported phrasing and contradictory changes remain open. Copy the review before closing the tab.
+
+## Round 2 public deployment
 
 | Resource | URL |
 | --- | --- |
@@ -31,7 +41,7 @@ Informal messages often leave scope, budgets, deadlines, responsibilities and ac
 - Validates structured model output and enforces bounded retries, a shared timeout and optional fallback model.
 - Accepts nonblank requests up to 10,000 characters. No account or database is required for the MVP; it does not store request history on the backend.
 
-## Try it in two minutes
+## Try the Round 2 release in two minutes
 
 1. Open the [live application](https://brief-ready-ai-eight.vercel.app/).
 2. Paste the following sample, or use one of the built-in examples.
@@ -52,7 +62,7 @@ We might need QR-based attendance tracking, but that has not been finalized.
 
 Expected: explicit features, technology, budget, deadline and responsibilities remain confirmed; online payments, live streaming and native apps are exclusions; QR-based attendance stays unclear. Hosting is not specified. The team successfully analyzed this exact 570-character request through the public production application on December 23, 2026. Wording and item counts can vary across live model responses.
 
-## Release verification
+## Historical Round 2 release verification
 
 | Check | Result |
 | --- | --- |
@@ -78,7 +88,7 @@ All four release workflows passed: [fix PR #7](https://github.com/rjshekhar887/B
 
 ## Architecture and ownership
 
-Frontend → FastAPI API → Request Validation → Orchestrator → Requirement Engine → Analysis Validation → Brief Engine → Final Validation → ProjectResult → Frontend
+React → FastAPI → validated provider extraction → deterministic brief → signed source, evidence traces and risk assessment → review workspace. Regeneration verifies the signed extraction, evaluates the full answer set and rebuilds the review without calling the provider.
 
 | Owner | Responsibility |
 | --- | --- |
@@ -91,7 +101,7 @@ Use separate feature branches from `develop` and reviewed PRs back to it. See [A
 
 ## Local backend
 
-From a clean checkout of the `main` branch with Python 3.11+ (and Node 22 for frontend), run the following in a shell. For development use a feature branch from `develop`.
+From a clean checkout of the revision under test with Python 3.11+ (and Node 22 for frontend), run the following in a shell. For development use a feature branch from `develop`.
 
 ```sh
 python -m venv .venv
@@ -120,7 +130,8 @@ Root [.env.example](.env.example) lists placeholders. Keep the root `.env` priva
 | LLM_FALLBACK_MODEL | Optional backend-only fallback model used once on transient provider errors (`503`, `504`, transport failures, or `404`). Ignored when blank or identical to `LLM_MODEL`. |
 | LLM_TIMEOUT_SECONDS | Positive seconds up to 300, default 30 (`60` recommended in production). Shared overall deadline across all bounded attempts (max 3 provider calls per analysis). Timeout stops waiting while an already running sync thread can finish. |
 | CORS_ORIGINS | Comma-separated exact origins such as `http://localhost:5173,https://demo.example.org`. Omit paths and trailing slashes. Wildcards rejected. |
-| MAX_REQUEST_BODY_BYTES | Optional raw body limit for `POST /api/v1/analyze` (default `262144` bytes / 256 KB). |
+| REVIEW_SIGNING_KEY | Backend only. Use a stable random secret of at least 32 bytes for v2 across processes. Blank uses a per-process key. |
+| MAX_REQUEST_BODY_BYTES | Optional raw body limit for analysis and regeneration (default `262144` bytes / 256 KB). |
 | RATE_LIMIT_REQUESTS | Optional per-IP sliding-window limit per worker process (default `15`; `0` disables). |
 | RATE_LIMIT_WINDOW_SECONDS | Optional sliding-window duration in seconds (default `60`). |
 | MAX_CONCURRENT_ANALYSES | Optional in-flight analysis concurrency cap per worker process (default `4`). |
@@ -143,7 +154,7 @@ npm run dev
 
 Open http://localhost:5173. Ensure the backend is running and the configured CORS origins include the frontend origin. For actual generated results, set a real provider in the backend environment first. See [frontend setup](frontend/README.md).
 
-## Frontend integration
+## Legacy v1 integration
 
 Explore [local docs](http://127.0.0.1:8000/docs) or [OpenAPI JSON](http://127.0.0.1:8000/openapi.json).
 
@@ -189,6 +200,6 @@ Build the Vite frontend on Vercel from `frontend` with `npm run build` and outpu
 
 Before public exposure, set provider spend and concurrency caps, configure ingress body limits allowing for Unicode JSON escaping, and throttle abusive traffic at the hosting edge. CORS only constrains browsers. Disable body and authorization logging, avoid sensitive prompts and monitor error codes and latency. The backend stores no request history. Review the provider's retention policy before sending client data.
 
-## Future scope (not part of this Round 2 release)
+## Future scope
 
 Potential extensions include richer exports, collaborative review, persistence and improved extraction completeness. These are future enhancements, not claimed production features.
