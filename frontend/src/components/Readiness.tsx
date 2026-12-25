@@ -20,13 +20,14 @@ export function Readiness({
         <div className="flex-1">
           <h3 className="font-bold text-ink">Project readiness</h3>
           <p className="text-sm text-slate-600">
-            {risks.length} open risks · {conflicts} conflicts
+            {risks.length} open {risks.length === 1 ? "risk" : "risks"} · {conflicts}{" "}
+            {conflicts === 1 ? "conflict" : "conflicts"}
           </p>
         </div>
         <span
           className={`flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold ${blockers ? "bg-red-50 text-red-800" : "bg-slate-100 text-slate-700"}`}
         >
-          <ShieldAlert size={17} /> {blockers} critical blockers
+          <ShieldAlert size={17} /> {blockers} critical {blockers === 1 ? "blocker" : "blockers"}
         </span>
         <span className="flex items-center gap-2 text-sm font-bold text-indigo-700">
           Review risks <ChevronDown className="group-open:rotate-180" size={16} />

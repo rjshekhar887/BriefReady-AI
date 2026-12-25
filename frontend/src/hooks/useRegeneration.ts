@@ -55,7 +55,7 @@ export function useRegeneration(original: Review | null, onSuccess: (result: Rev
         [
           `Readiness ${previous.assessment.score ?? "—"} → ${result.assessment.score ?? "—"}`,
           `Deliverables ${previous.deliverables.length} → ${result.deliverables.length}`,
-          `${result.questions.length} open · ${conflicts} conflicts`,
+          `${result.questions.length} open · ${conflicts} ${conflicts === 1 ? "conflict" : "conflicts"}`,
           ...(confirmed.length
             ? [`Newly confirmed — ${confirmed.map((r) => r.id).join(", ")}`]
             : []),

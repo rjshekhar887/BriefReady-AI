@@ -96,7 +96,7 @@ export function formatReview(result: import("../types/review").Review, draft: Pr
     ),
     "",
     "# Scope readiness",
-    `${score ?? "Unscored"}/100 · ${blockers} critical blockers`,
+    `${score ?? "Unscored"}/100 · ${blockers} critical ${blockers === 1 ? "blocker" : "blockers"}`,
     ...risks.map(
       (r) =>
         `- [${r.severity} · ${r.status} · weight ${r.weight}] ${r.title} (${r.requirement_ids.join(", ")}) — ${r.explanation} ${r.impact} ${r.action}`,

@@ -237,7 +237,7 @@ export default function App() {
             {workflow.summary && (
               <p
                 role="status"
-                className="mb-4 rounded-xl bg-emerald-50 p-4 text-sm font-semibold text-emerald-900"
+                className={`mb-4 rounded-xl p-4 text-sm font-semibold ${generatedResult.assessment.blockers ? "bg-amber-50 text-amber-900" : "bg-emerald-50 text-emerald-900"}`}
               >
                 {workflow.summary}
               </p>
