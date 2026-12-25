@@ -1,7 +1,8 @@
 """Build the canonical structured project brief."""
 
 from app.schemas.models import (
-    AnalysisResult, RequirementGroups,
+    AnalysisResult,
+    RequirementGroups,
     BriefItem,
     BriefSection,
     ProjectBrief,

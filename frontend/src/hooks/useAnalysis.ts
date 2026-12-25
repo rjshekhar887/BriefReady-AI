@@ -5,7 +5,10 @@ import type { ProjectResult } from "../types/contracts";
 export type AnalysisStatus = "idle" | "loading" | "success" | "error";
 
 export function useAnalysis<T extends ProjectResult = ProjectResult>(
-  send: (text: string, signal: AbortSignal) => Promise<T> = analyzeRequest as (text: string, signal: AbortSignal) => Promise<T>,
+  send: (text: string, signal: AbortSignal) => Promise<T> = analyzeRequest as (
+    text: string,
+    signal: AbortSignal,
+  ) => Promise<T>,
 ) {
   const [status, setStatus] = useState<AnalysisStatus>("idle");
   const [result, setResult] = useState<T | null>(null);
@@ -15,47 +18,43 @@ export function useAnalysis<T extends ProjectResult = ProjectResult>(
   const sequenceRef = useRef(0);
   const lastRequestRef = useRef("");
 
-  const analyze = useCallback(async (requestText: string) => {
-    controllerRef.current?.abort();
-    const controller = new AbortController();
-    controllerRef.current = controller;
-    const sequence = ++sequenceRef.current;
-    lastRequestRef.current = requestText;
+  const analyze = useCallback(
+    async (requestText: string) => {
+      controllerRef.current?.abort();
+      const controller = new AbortController();
+      controllerRef.current = controller;
+      const sequence = ++sequenceRef.current;
+      lastRequestRef.current = requestText;
 
-    setStatus("loading");
-    setError(null);
+      setStatus("loading");
+      setError(null);
 
-    try {
-      const response = await send(requestText, controller.signal);
-      if (
-        sequence !== sequenceRef.current ||
-        controller.signal.aborted
-      ) {
-        return;
+      try {
+        const response = await send(requestText, controller.signal);
+        if (sequence !== sequenceRef.current || controller.signal.aborted) {
+          return;
+        }
+        setResult(response);
+        setAnalyzedRequest(requestText);
+        setStatus("success");
+      } catch (caught) {
+        if (
+          sequence !== sequenceRef.current ||
+          controller.signal.aborted ||
+          (caught instanceof DOMException && caught.name === "AbortError")
+        ) {
+          return;
+        }
+        setError(
+          caught instanceof ApiError
+            ? caught
+            : new ApiError("INTERNAL_ERROR", "An unexpected frontend error occurred.", false),
+        );
+        setStatus("error");
       }
-      setResult(response);
-      setAnalyzedRequest(requestText);
-      setStatus("success");
-    } catch (caught) {
-      if (
-        sequence !== sequenceRef.current ||
-        controller.signal.aborted ||
-        (caught instanceof DOMException && caught.name === "AbortError")
-      ) {
-        return;
-      }
-      setError(
-        caught instanceof ApiError
-          ? caught
-          : new ApiError(
-              "INTERNAL_ERROR",
-              "An unexpected frontend error occurred.",
-              false,
-            ),
-      );
-      setStatus("error");
-    }
-  }, [send]);
+    },
+    [send],
+  );
 
   const retry = useCallback(() => {
     if (lastRequestRef.current) {

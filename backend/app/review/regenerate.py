@@ -1,4 +1,5 @@
 """Replay decisions against a signed extraction. No project storage or model calls."""
+
 import hashlib
 import hmac
 import secrets
@@ -11,10 +12,14 @@ from app.core.errors import AppError
 from app.engines.brief.checklist import generate_deliverables
 from app.engines.brief.generator import generate_project_brief
 from app.review.clarifications import Answer, Decision, resolve
-from app.review.readiness import Assessment, assess
 from app.review.evidence import Trace, trace_analysis
+from app.review.readiness import Assessment, assess
 from app.schemas.models import (
-    AnalysisResult, BriefResult, ClarificationQuestion, ContractModel, RequirementGroups,
+    AnalysisResult,
+    BriefResult,
+    ClarificationQuestion,
+    ContractModel,
+    RequirementGroups,
 )
 
 _LOCAL_KEY = secrets.token_bytes(32)
@@ -64,10 +69,17 @@ def review(base: AnalysisResult, answers: dict[str, str]) -> Review:
     # Feed only the effective groups to the pure renderers, never fake a v1 source.
     questions = [
         ClarificationQuestion(**q.model_dump(include=set(ClarificationQuestion.model_fields)))
-        for q in decisions if q.status != "resolved"
+        for q in decisions
+        if q.status != "resolved"
     ]
     return Review(
-        base=base, signature=sign(base), requirements=groups, traces=trace_analysis(base),
-        assessment=assess(groups, decisions), decisions=decisions, questions=questions, brief=generate_project_brief(groups),
+        base=base,
+        signature=sign(base),
+        requirements=groups,
+        traces=trace_analysis(base),
+        assessment=assess(groups, decisions),
+        decisions=decisions,
+        questions=questions,
+        brief=generate_project_brief(groups),
         deliverables=generate_deliverables(groups),
     )

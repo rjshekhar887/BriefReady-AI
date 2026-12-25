@@ -167,7 +167,7 @@ export function BriefEditor({
                           ? "User draft"
                           : item.edited
                             ? "Edited draft"
-                            : "AI-generated"}
+                            : "Generated from requirements"}
                       </span>
                       <button
                         type="button"

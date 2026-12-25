@@ -1,17 +1,7 @@
 import { useState } from "react";
 import { Source, type Trace } from "./Source";
-import {
-  CheckCircle2,
-  CircleHelp,
-  FileText,
-  Info,
-  TriangleAlert,
-} from "lucide-react";
-import type {
-  ProjectResult,
-  Requirement,
-  RequirementGroups,
-} from "../../types/contracts";
+import { CheckCircle2, CircleHelp, FileText, Info, TriangleAlert } from "lucide-react";
+import type { ProjectResult, Requirement, RequirementGroups } from "../../types/contracts";
 
 type GroupKey = keyof RequirementGroups;
 
@@ -37,7 +27,7 @@ const GROUP_META = {
 } as const;
 
 interface Selection {
-  answers?: Record<string,string>;
+  answers?: Record<string, string>;
   selected?: string;
   select: (id: string) => void;
 }
@@ -53,28 +43,26 @@ function RequirementCard({
 }) {
   const meta = GROUP_META[group];
   return (
-    <article className={`rounded-xl border bg-white p-4 [overflow-wrap:anywhere] ${selection.selected === requirement.id ? "border-indigo-600 ring-2 ring-indigo-100" : "border-slate-200"}`}>
-      <button id={"trace-" + requirement.id} aria-pressed={selection.selected === requirement.id}
+    <article
+      className={`rounded-xl border bg-white p-4 [overflow-wrap:anywhere] ${selection.selected === requirement.id ? "border-indigo-600 ring-2 ring-indigo-100" : "border-slate-200"}`}
+    >
+      <button
+        id={"trace-" + requirement.id}
+        aria-pressed={selection.selected === requirement.id}
         onClick={() => selection.select(requirement.id)}
-        className="mb-2 block w-full rounded-lg py-2 text-left text-sm font-semibold text-indigo-700 hover:bg-indigo-50">
+        className="mb-2 block w-full rounded-lg py-2 text-left text-sm font-semibold text-indigo-700 hover:bg-indigo-50"
+      >
         {selection.selected === requirement.id ? "Selected" : "Trace source"} · {requirement.id}
       </button>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-bold uppercase tracking-wide text-slate-500">
-              {requirement.id}
-            </span>
             <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium capitalize text-slate-600">
               {requirement.category}
             </span>
-            <span className="text-xs capitalize text-slate-500">
-              {requirement.kind}
-            </span>
+            <span className="text-xs capitalize text-slate-500">{requirement.kind}</span>
           </div>
-          <p className="mt-2 text-sm font-semibold leading-6 text-slate-900">
-            {requirement.text}
-          </p>
+          <p className="mt-2 text-sm font-semibold leading-6 text-slate-900">{requirement.text}</p>
         </div>
         <span className={`rounded-full px-2 py-1 text-xs font-semibold ${meta.badge}`}>
           {meta.label}
@@ -96,9 +84,11 @@ function RequirementCard({
           </p>
         )}
       </div>
-      {selection.answers?.[requirement.id] && <p className="mt-3 whitespace-pre-wrap rounded-lg bg-indigo-50 p-3 text-sm text-indigo-900">
-        <strong>Client answer</strong> · {selection.answers[requirement.id]}
-      </p>}
+      {selection.answers?.[requirement.id] && (
+        <p className="mt-3 whitespace-pre-wrap rounded-lg bg-indigo-50 p-3 text-sm text-indigo-900">
+          <strong>Client answer</strong> · {selection.answers[requirement.id]}
+        </p>
+      )}
       <div className="mt-3 flex gap-2 text-sm leading-6 text-slate-600">
         <Info className="mt-1 h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
         <p>
@@ -153,11 +143,26 @@ function RequirementGroup({
   );
 }
 
-export function RequirementWorkspace({ result, traces = [], initial, answers }: {
-  result: ProjectResult; traces?: Trace[]; initial?: string; answers?: Record<string,string>;
+export function RequirementWorkspace({
+  result,
+  traces = [],
+  initial,
+  answers,
+}: {
+  result: ProjectResult;
+  traces?: Trace[];
+  initial?: string;
+  answers?: Record<string, string>;
 }) {
   const [selected, select] = useState(initial);
-  const item = Object.values(result.requirements).flat().find((r: Requirement) => r.id === selected);
+  const [count, setCount] = useState(0);
+  function choose(id: string) {
+    select(id);
+    setCount((n) => n + 1);
+  }
+  const item = Object.values(result.requirements)
+    .flat()
+    .find((r: Requirement) => r.id === selected);
 
   const counts = {
     confirmed: result.requirements.confirmed.length,
@@ -168,8 +173,12 @@ export function RequirementWorkspace({ result, traces = [], initial, answers }: 
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,0.78fr)_minmax(0,1.22fr)]">
       <aside className="min-w-0 lg:sticky lg:top-6 lg:self-start">
-        <Source key={selected} text={result.original_request} item={item}
-          trace={traces.find(t => t.requirement_id === selected)} />
+        <Source
+          key={count}
+          text={result.original_request}
+          item={item}
+          trace={traces.find((t) => t.requirement_id === selected)}
+        />
         <div className="mt-4 grid grid-cols-3 gap-2">
           {(["confirmed", "unclear", "missing"] as const).map((key) => (
             <div
@@ -186,7 +195,7 @@ export function RequirementWorkspace({ result, traces = [], initial, answers }: 
       <div className="min-w-0 space-y-8">
         {(["confirmed", "unclear", "missing"] as const).map((group) => (
           <RequirementGroup
-            selection={{ selected, select, answers }}
+            selection={{ selected, select: choose, answers }}
             key={group}
             group={group}
             items={result.requirements[group]}

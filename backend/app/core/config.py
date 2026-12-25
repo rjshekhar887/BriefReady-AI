@@ -26,6 +26,14 @@ class Settings(BaseSettings):
     rate_limit_window_seconds: int = Field(default=60, ge=1, le=3600)
     max_concurrent_analyses: int = Field(default=4, ge=1, le=64)
 
+    @field_validator("review_signing_key")
+    @classmethod
+    def validate_signing_key(cls, value: SecretStr) -> SecretStr:
+        key = value.get_secret_value()
+        if key and len(key.strip().encode()) < 32:
+            raise ValueError("Use at least 32 bytes for the review key")
+        return value
+
     @field_validator("llm_base_url")
     @classmethod
     def normalize_url(cls, value: str) -> str:

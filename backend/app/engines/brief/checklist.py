@@ -2,7 +2,7 @@
 
 import re
 
-from app.schemas.models import AnalysisResult, RequirementGroups, Deliverable
+from app.schemas.models import AnalysisResult, Deliverable, RequirementGroups
 
 
 def _deduplication_key(text: str) -> str:

@@ -1,4 +1,5 @@
 """Trace the immutable source. Offsets count Unicode code points, end exclusive."""
+
 import re
 from typing import Literal
 
@@ -28,25 +29,30 @@ def locate(source: str, item: Requirement) -> Trace:
         result.status = "unavailable"
         return result
     verify_exact_evidence(source, quote, item.kind)
-    # Lookahead counts overlapping occurrences too. Do not assign candidates.
-    matches = list(re.finditer(f"(?={re.escape(quote)})", source))
-    result.occurrences = len(matches)
-    if len(matches) != 1:
+    # Count overlaps without compiling or caching client text as a pattern.
+    first = source.index(quote)
+    position = first
+    while position >= 0:
+        result.occurrences += 1
+        position = source.find(quote, position + 1)
+    if result.occurrences != 1:
         result.status = "ambiguous"
         return result
     result.status = "exact"
-    start = matches[0].start()
+    start = first
     # Partition a multi-sentence quote without dropping any separators.
     ends = [m.end() for m in re.finditer(r"(?<=[.!?])\s+|\r?\n+", quote)]
     for end in [*ends, len(quote)]:
-        stop = matches[0].start() + end
-        if stop > start:
+        stop = first + end
+        if stop > start and source[start:stop].strip():
             result.spans.append(Span(start=start, end=stop))
-        start = stop
+            start = stop
+    result.spans[-1].end = first + len(quote)
     return result
 
 
 def trace_analysis(base: AnalysisResult) -> list[Trace]:
     groups = base.requirements
-    return [locate(base.original_request, r)
-            for r in groups.confirmed + groups.unclear + groups.missing]
+    return [
+        locate(base.original_request, r) for r in groups.confirmed + groups.unclear + groups.missing
+    ]

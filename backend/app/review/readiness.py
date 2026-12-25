@@ -1,4 +1,5 @@
 """One deduction per actionable decision, independent of draft edits."""
+
 import re
 from typing import Literal
 
@@ -47,36 +48,63 @@ def assess(groups: RequirementGroups, decisions: list[Decision]) -> Assessment:
         items = [open_items[rid] for rid in q.requirement_ids]
         primary = items[0]
         conflict = q.status == "conflict" or any(_is_conflict(r) for r in items)
-        blocker = any(re.search(
-            r"\b(?:blocking|blocker|cannot (?:start|proceed)|must resolve|prerequisite)\b",
-            r.text + " " + r.reason, re.I,
-        ) for r in items)
-        severity = "critical" if blocker or conflict else {
-            "high": "high", "medium": "moderate", "low": "minor",
-        }[q.priority]
-        risks.append(Risk(
-            title=primary.text, severity=severity, weight=WEIGHTS[severity],
-            status="conflict" if conflict else "open",
-            explanation=q.explanation if q.answer else primary.reason,
-            impact="Opposing instructions prevent a single agreed scope." if conflict else
-            IMPACT.get(primary.category, "This choice determines what the team commits to build."),
-            action=q.text, requirement_ids=list(dict.fromkeys(q.requirement_ids + q.conflict_ids)),
-            question_id=q.id,
-        ))
+        blocker = any(
+            re.search(
+                r"\b(?:blocking|blocker|cannot (?:start|proceed)|must resolve|prerequisite)\b",
+                r.text + " " + r.reason,
+                re.IGNORECASE,
+            )
+            for r in items
+        )
+        severity = (
+            "critical"
+            if blocker or conflict
+            else {
+                "high": "high",
+                "medium": "moderate",
+                "low": "minor",
+            }[q.priority]
+        )
+        risks.append(
+            Risk(
+                title=primary.text,
+                severity=severity,
+                weight=WEIGHTS[severity],
+                status="conflict" if conflict else "open",
+                explanation=q.explanation if q.answer else primary.reason,
+                impact="Opposing instructions prevent a single agreed scope."
+                if conflict
+                else IMPACT.get(
+                    primary.category, "This choice determines what the team commits to build."
+                ),
+                action=q.text,
+                requirement_ids=list(dict.fromkeys(q.requirement_ids + q.conflict_ids)),
+                question_id=q.id,
+            )
+        )
     if not any(r.kind == "deliverable" for r in groups.confirmed) and not any(
         open_items[rid].category in ("objective", "scope", "functionality")
-        for q in decisions if q.status != "resolved" for rid in q.requirement_ids
+        for q in decisions
+        if q.status != "resolved"
+        for rid in q.requirement_ids
     ):
-        risks.append(Risk(
-            title="No confirmed deliverable", severity="critical", weight=WEIGHTS["critical"],
-            status="open", explanation="No actionable output was extracted.",
-            impact="There is no agreed output to build.",
-            action="Specify what should be delivered and analyze the updated request.",
-            requirement_ids=[], question_id=None,
-        ))
+        risks.append(
+            Risk(
+                title="No confirmed deliverable",
+                severity="critical",
+                weight=WEIGHTS["critical"],
+                status="open",
+                explanation="No actionable output was extracted.",
+                impact="There is no agreed output to build.",
+                action="Specify what should be delivered and analyze the updated request.",
+                requirement_ids=[],
+                question_id=None,
+            )
+        )
     risks.sort(key=lambda r: -r.weight)
     weight = sum(r.weight for r in risks)
     return Assessment(
         score=round(2500 / (25 + weight)) if (groups.confirmed or open_items) else None,
-        blockers=sum(r.severity == "critical" for r in risks), risks=risks,
+        blockers=sum(r.severity == "critical" for r in risks),
+        risks=risks,
     )

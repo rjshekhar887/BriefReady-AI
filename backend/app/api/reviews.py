@@ -15,7 +15,9 @@ async def analyze_review(payload: AnalyzeRequest, request: Request):
 
     async def build():
         project = await analyze_project(payload.request_text, engines)
-        base = AnalysisResult(original_request=project.original_request, requirements=project.requirements)
+        base = AnalysisResult(
+            original_request=project.original_request, requirements=project.requirements
+        )
         return await run_in_threadpool(review, base, {})
 
     return await guarded(request, build)

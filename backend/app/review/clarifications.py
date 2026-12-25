@@ -1,4 +1,5 @@
 """Conservative, offline decision rules. Never execute or re-prompt with answers."""
+
 import re
 from datetime import datetime
 from typing import Annotated, Literal
@@ -6,14 +7,24 @@ from typing import Annotated, Literal
 from pydantic import Field
 
 from app.engines.brief.questions import (
-    _EXCLUDED_FEATURES, _decision_dimension, _is_conflict, _page_counts,
+    _EXCLUDED_FEATURES,
+    _decision_dimension,
+    _is_conflict,
+    _page_counts,
     generate_clarification_questions,
 )
 from app.engines.requirements.evidence import (
-    _NEGATION_CUE, _PROMPT_INJECTION_CUE, _content_tokens,
+    _NEGATION_CUE,
+    _PROMPT_INJECTION_CUE,
+    _content_tokens,
 )
 from app.schemas.models import (
-    AnalysisResult, ClarificationQuestion, ContractModel, Kind, NonBlank, Requirement,
+    AnalysisResult,
+    ClarificationQuestion,
+    ContractModel,
+    Kind,
+    NonBlank,
+    Requirement,
     RequirementGroups,
 )
 
@@ -28,22 +39,31 @@ class Decision(ClarificationQuestion):
     source: Literal["client_answer"] = "client_answer"
     status: Literal["unanswered", "unresolved", "conflict", "resolved"] = "unanswered"
     explanation: str = "Awaiting a client decision."
-    conflict_ids: list[str] = []
+    conflict_ids: list[str] = Field(default_factory=list)
 
 
 UNCERTAIN = re.compile(
     r"\?|\b(maybe|possibly|might|could|would|perhaps|if|unless|depending|pending|"
     r"subject to|undecided|unsure|unconfirmed|unclear|tbc|tbd|unknown|later|"
-    r"optional|probably|consider|but|or|except|tentative|around|roughly|about|"
-    r"not sure|not decided|not finalized|not confirmed|yet|may(?!\s+\d))\b", re.I,
+    r"optional|probably|consider|but|or|except|tentative|around|roughly|future|suggest|propose|when|after|before|"
+    r"not sure|not decided|not finalized|not confirmed|yet|may(?!\s+\d))\b",
+    re.IGNORECASE,
 )
-INCLUDE = re.compile(r"^(?:yes[,!]?\s+)?(?:please\s+)?(?:include|add|implement|build|enable|require|use|support)\s+", re.I)
-EXCLUDE = re.compile(r"^(?:no,?\s+)?(?:exclude|omit|remove|disable|do not include|don't include|no)\s+", re.I)
+INCLUDE = re.compile(
+    r"^(?:yes[,!]?\s+)?(?:please\s+)?(?:include|add|implement|build|enable|require|use|support)\s+",
+    re.IGNORECASE,
+)
+EXCLUDE = re.compile(
+    r"^(?:no,?\s+)?(?:exclude|omit|remove|disable|do not include|don't include|no)\s+",
+    re.IGNORECASE,
+)
 PLATFORM = r"(?:aws|azure|gcp|google cloud|vercel|render|netlify|digitalocean|shared hosting|client hosting)"
 OWNER = r"(?:(?:the |our )?(?:client|college|customer|developer|agency|vendor|team|university|company)(?: team)?|we)"
 HOSTING = rf"{OWNER} (?:will |shall )?(?:provide|manage|own|maintain|handle|pay for|host)(?: and (?:provide|manage|own|maintain|pay for))? (?:the |our )?(?:{PLATFORM} )?(?:hosting(?: account| infrastructure)?|account|website|site|project)(?: on {PLATFORM})?"
 MONEY = r"(?:₹|\$|€|£|INR|USD|EUR|GBP)\s*\d+(?:,\d{2,3})*(?:\.\d{1,2})?"
-GENERIC = _content_tokens("yes please initial first release version launch phase v1 mvp final finalized finalization confirmation tracking feature functionality requested based")
+GENERIC = _content_tokens(
+    "yes please initial first release version launch phase v1 mvp final finalized finalization confirmation tracking feature functionality requested based"
+)
 
 
 def questions_for(base: AnalysisResult) -> list[Decision]:
@@ -52,10 +72,27 @@ def questions_for(base: AnalysisResult) -> list[Decision]:
     for q in generate_clarification_questions(base):
         item = items[q.requirement_ids[0]]
         text = q.text
-        if item.category in {"scope", "functionality"} and not _is_conflict(item) and re.search(
-            r"\b(might|maybe|optional|possibly|undecided|not (?:been )?finalized)\b", item.evidence or "", re.I
+        # A reason like "no provider specified" can look like an ownership
+        # question to the v1 heuristic. Prefer the named decision itself.
+        if re.search(r"\bhosting (?:platform|provider)\b", item.text, re.IGNORECASE):
+            text = "Which hosting platform should we use?"
+        elif re.search(r"\bhosting (?:responsibilit\w+|owner\w*)\b", item.text, re.IGNORECASE):
+            text = "Who will provide and manage the hosting account?"
+        if (
+            item.category in {"scope", "functionality", "technical"}
+            and not _is_conflict(item)
+            and re.search(
+                r"\b(might|maybe|optional|possibly|undecided|not (?:been )?finalized)\b",
+                item.evidence or "",
+                re.IGNORECASE,
+            )
         ):
-            subject = re.sub(r"\s+(?:needs?|requires?) (?:finalization|confirmation).*", "", item.text, flags=re.I)
+            subject = re.sub(
+                r"\s+(?:needs?|requires?) (?:finalization|confirmation).*",
+                "",
+                item.text,
+                flags=re.IGNORECASE,
+            )
             text = f"Should we include {subject.rstrip('.?')} in the initial release?"
         decisions.append(Decision(**{**q.model_dump(), "text": text}))
     return decisions
@@ -75,19 +112,34 @@ def conflicts(answer: str, confirmed: list[Requirement]) -> list[str]:
     targets = topic(answer)
     ids = []
     for r in confirmed:
-        shared = targets & topic(r.text)
+        shared = (targets & topic(r.text)) - {"online", "native", "system", "live", "based"}
+        if (
+            r.category in {"deployment", "responsibility"}
+            and "hosting" in shared
+            and re.search(r"\b(client|we|college|customer)\b", r.text, re.IGNORECASE)
+            and re.search(r"\b(developer|agency|vendor)\b", answer, re.IGNORECASE)
+        ):
+            ids.append(r.id)
+            continue
         if shared and (r.kind == "exclusion") != negative:
             ids.append(r.id)
-        elif r.category == "budget" and re.search(MONEY, answer, re.I):
-            if re.search(MONEY, answer, re.I)[0] not in r.text:
+        elif r.category == "budget" and re.search(MONEY, answer, re.IGNORECASE):
+            if re.search(MONEY, answer, re.IGNORECASE)[0] not in r.text:
                 ids.append(r.id)
-        elif r.category == "timeline" and re.search(r"\b(deadline|deliver by|due by)\b", answer, re.I):
+        elif r.category == "timeline" and re.search(
+            r"\b(deadline|deliver by|due by)\b", answer, re.IGNORECASE
+        ):
             ids.append(r.id)
     return ids
 
 
 def concrete_date(value: str) -> bool:
-    value = re.sub(r"^(?:deadline|deliver by|due by|delivery date|by)(?: is|:)?\s+", "", value, flags=re.I)
+    value = re.sub(
+        r"^(?:deadline|deliver by|due by|delivery date|by)(?: is|:)?\s+",
+        "",
+        value,
+        flags=re.IGNORECASE,
+    )
     for fmt in ("%Y-%m-%d", "%B %d %Y", "%b %d %Y", "%d %B %Y", "%d %b %Y"):
         try:
             datetime.strptime(value.replace(",", ""), fmt)
@@ -101,59 +153,112 @@ def classify(item: Requirement, question: Decision, value: str) -> Kind | None:
     """Accept only whole, concrete statements. A matching keyword alone is insufficient."""
     dimension = _decision_dimension(item)
     if (_is_conflict(item) and "page" in question.text.lower()) or dimension == "scope.page_count":
-        if re.fullmatch(r"(?:use |include |build )?[1-9]\d{0,3} pages?", value, re.I):
+        if re.fullmatch(r"(?:use |include |build )?[1-9]\d{0,3} pages?", value, re.IGNORECASE):
             counts = _page_counts(item.evidence or "")
             if not counts or _page_counts(value)[0] in counts:
                 return "constraint"
         return None
-    if item.category in {"functionality", "scope"} and (item.evidence or item.kind == "deliverable"):
+    if dimension == "scope.page_names":
+        page = r"(?:home|about|contact|blog|shop|cart|checkout|services|faq|portfolio|pricing|products?)"
+        if re.fullmatch(rf"(?:include )?{page}(?:(?:, |,? and ){page})+", value, re.IGNORECASE):
+            return "constraint"
+    if dimension == "dashboard.capabilities" and re.fullmatch(
+        r"(?:admins?|administrators?) (?:can|must|will) (?:manage|export|create|edit|view|delete|approve) (?:orders|products|events|users|reports|participants)",
+        value,
+        re.IGNORECASE,
+    ):
+        return "deliverable"
+    if dimension == "acceptance.criteria" and re.fullmatch(
+        r"(?:all )?(?:tests|acceptance tests|automated tests) must pass|"
+        r"(?:the )?(?:page|site|website|app) must load (?:within|in under) [1-9]\d? seconds?",
+        value,
+        re.IGNORECASE,
+    ):
+        return "constraint"
+    if (
+        item.category in {"functionality", "scope"} or question.text.startswith("Should we include")
+    ) and (item.evidence or item.kind == "deliverable"):
         directive = EXCLUDE.match(value) or INCLUDE.match(value)
         if not directive:
             return None
-        subject = value[directive.end():]
-        if _NEGATION_CUE.search(subject) or re.search(r"\b(?:and|instead|also|plus)\b|[,;]", subject, re.I):
+        subject = value[directive.end() :]
+        if _NEGATION_CUE.search(subject) or re.search(
+            r"\b(?:and|instead|also|plus)\b|[,;]", subject, re.IGNORECASE
+        ):
+            return None
+        if re.search(
+            r"\b(?:not|no|only|never|more|less|instead|rather|without|cancel|avoid|defer|unless)\b|[.!<>]",
+            subject,
+            re.IGNORECASE,
+        ) or re.search(r"\d", re.sub(r"\bv1\b", "", subject, flags=re.IGNORECASE)):
             return None
         terms = topic(subject)
         supported = topic(item.text) | topic(item.evidence or "")
-        if (terms and terms <= supported and terms & topic(item.text)
-                and (topic(item.text) & topic(item.evidence or item.text)) <= terms
-                and not re.search(r"\b(?:without|never|not|instead|cancel|avoid|defer)\b|[.!]", subject, re.I)):
-
+        if (
+            terms
+            and terms <= supported
+            and terms & topic(item.text)
+            and (topic(item.text) & topic(item.evidence or item.text)) <= terms
+        ):
             return "exclusion" if EXCLUDE.match(value) else "deliverable"
         return None
     if _NEGATION_CUE.search(value):
         return None
-    if dimension == "budget.amount" or (item.category == "budget" and _is_conflict(item)):
-        if re.fullmatch(rf"(?:(?:our |the )?(?:maximum |project )?budget(?: is|:)? )?{MONEY}", value, re.I):
-            return "constraint"
-    if dimension == "timeline.deadline" or (item.category == "timeline" and _is_conflict(item)):
-        if concrete_date(value):
-            return "constraint"
+    if (
+        dimension == "budget.amount" or (item.category == "budget" and _is_conflict(item))
+    ) and re.fullmatch(
+        rf"(?:(?:our |the )?(?:maximum |project )?budget(?: is|:)? )?{MONEY}", value, re.IGNORECASE
+    ):
+        return "constraint"
+    if (
+        dimension == "timeline.deadline" or (item.category == "timeline" and _is_conflict(item))
+    ) and concrete_date(value):
+        return "constraint"
     if "hosting" in question.text.lower() or dimension.startswith("deployment."):
-        owner = re.fullmatch(HOSTING, value, re.I)
-        platform = re.search(rf"\b{PLATFORM}\b", value, re.I)
+        owner = re.fullmatch(HOSTING, value, re.IGNORECASE)
+        platform = re.search(rf"\b{PLATFORM}\b", value, re.IGNORECASE)
         if "who" in question.text.lower():
-            return "decision" if owner and re.search("hosting|account|host ", value, re.I) else None
-        if (owner and platform) or re.fullmatch(rf"(?:(?:deploy|host|use)(?: it| the project)?(?: on| to)? )?{PLATFORM}", value, re.I):
+            return (
+                "decision"
+                if owner and re.search("hosting|account|host ", value, re.IGNORECASE)
+                else None
+            )
+        if (owner and platform) or re.fullmatch(
+            rf"(?:(?:deploy|host|use)(?: it| the project)?(?: on| to)? )?{PLATFORM}",
+            value,
+            re.IGNORECASE,
+        ):
             return "decision"
-    if dimension == "payment.gateway" and re.fullmatch(r"(?:use )?(?:Stripe|PayPal|Razorpay|Adyen|Braintree|Square)", value, re.I):
+    if dimension == "payment.gateway" and re.fullmatch(
+        r"(?:use )?(?:Stripe|PayPal|Razorpay|Adyen|Braintree|Square)", value, re.IGNORECASE
+    ):
         return "decision"
     if dimension.startswith("responsibility.content") and re.fullmatch(
-        rf"{OWNER} will (?:supply|provide|write) (?:the |all )?(?:website )?(?:text|copy|images|content|graphics)", value, re.I
+        rf"{OWNER} will (?:supply|provide|write) (?:the |all )?(?:website )?(?:text|copy|images|content|graphics)",
+        value,
+        re.IGNORECASE,
     ):
-        if dimension.endswith("images") and not re.search("images|graphics", value, re.I):
+        if dimension.endswith("images") and not re.search("images|graphics", value, re.IGNORECASE):
             return None
-        if dimension.endswith("text") and not re.search("text|copy", value, re.I):
+        if dimension.endswith("text") and not re.search("text|copy", value, re.IGNORECASE):
             return None
         return "decision"
-    if dimension.startswith("design.") and re.fullmatch(
-        r"(?:use )?(?:a )?(?:minimalist|modern|classic|flat|blue|red|green|white|black|navy|teal)(?: and (?:white|black|blue))?(?: style| palette| design)?", value, re.I
+    if dimension == "design.palette" and re.fullmatch(
+        r"(?:use )?(?:blue|green|red|teal|navy|black) and white", value, re.IGNORECASE
+    ):
+        return "decision"
+    if dimension == "design.style" and re.fullmatch(
+        r"(?:use )?(?:a )?(?:minimalist|classic|flat|blue|red|green|white|black|navy|teal)(?: and (?:white|black|blue))?(?: style| palette| design)?",
+        value,
+        re.IGNORECASE,
     ):
         return "decision"
     return None
 
 
-def resolve(base: AnalysisResult, answers: dict[str, str]) -> tuple[RequirementGroups, list[Decision]]:
+def resolve(
+    base: AnalysisResult, answers: dict[str, str]
+) -> tuple[RequirementGroups, list[Decision]]:
     decisions = questions_for(base)
     if answers.keys() - {q.id for q in decisions}:
         raise ValueError("Unknown question")
@@ -171,14 +276,29 @@ def resolve(base: AnalysisResult, answers: dict[str, str]) -> tuple[RequirementG
         if not value or _PROMPT_INJECTION_CUE.search(value):
             continue
         q.conflict_ids = conflicts(value, groups.confirmed)
-        opposite = re.search(r"\b(include|add|enable)\b", value, re.I) and re.search(
-            r"\b(exclude|omit|remove|disable|do not|don't|never)\b", value, re.I)
-        if q.conflict_ids or (opposite and not re.fullmatch(r"do not include [^,.!;]+", value, re.I)):
+        opposite = re.search(r"\b(include|add|enable)\b", value, re.IGNORECASE) and re.search(
+            r"\b(exclude|omit|remove|disable|do not|don't|never)\b", value, re.IGNORECASE
+        )
+        incompatible = (
+            len(_page_counts(value)) > 1
+            or len(re.findall(MONEY, value, re.IGNORECASE)) > 1
+            or re.search(r"\byes\b.*\bno\b|\bno\b.*\byes\b", value, re.IGNORECASE)
+        )
+        if (
+            q.conflict_ids
+            or incompatible
+            or (
+                opposite
+                and not re.fullmatch(r"(?:no,? )?do not include [^,.!;]+", value, re.IGNORECASE)
+            )
+        ):
             q.status = "conflict"
             q.explanation = "Check the answer against existing commitments or opposing instructions before changing scope."
             continue
         if UNCERTAIN.search(value):
-            q.explanation = "The answer introduces a condition or another choice. Confirm one final option."
+            q.explanation = (
+                "The answer introduces a condition or another choice. Confirm one final option."
+            )
             continue
         kinds = [classify(item, q, value) for item in items]
         if not all(kinds):
@@ -189,11 +309,29 @@ def resolve(base: AnalysisResult, answers: dict[str, str]) -> tuple[RequirementG
             statement = value
             if kind in ("decision", "constraint") and len(value.split()) <= 3:
                 statement = f"{item.category.capitalize()} — {value}"
-            resolved[item.id] = item.model_copy(update={
-                "text": statement, "kind": kind,
-                "reason": f"Confirmed by client answer {q.id}.",
-            })
-    groups.confirmed.extend(resolved.values())
-    groups.unclear = [r for r in groups.unclear if r.id not in resolved]
-    groups.missing = [r for r in groups.missing if r.id not in resolved]
+            resolved[item.id] = item.model_copy(
+                update={
+                    "text": statement,
+                    "kind": kind,
+                    "reason": f"Confirmed by client answer {q.id}.",
+                }
+            )
+    # Detect reversals between independently submitted answers too. Stage all
+    # decisions first so request ordering never determines which side wins.
+    disputed = set()
+    for q in decisions:
+        if q.status != "resolved":
+            continue
+        others = [r for rid, r in resolved.items() if rid not in q.requirement_ids]
+        q.conflict_ids = conflicts(q.answer.strip(), others)
+        if q.conflict_ids:
+            disputed.update(q.conflict_ids + q.requirement_ids)
+    for q in decisions:
+        if disputed.intersection(q.requirement_ids):
+            q.status = "conflict"
+            q.explanation = "Client answers disagree. Review both decisions before confirming."
+    groups.confirmed.extend(r for rid, r in resolved.items() if rid not in disputed)
+    accepted = resolved.keys() - disputed
+    groups.unclear = [r for r in groups.unclear if r.id not in accepted]
+    groups.missing = [r for r in groups.missing if r.id not in accepted]
     return groups, decisions
