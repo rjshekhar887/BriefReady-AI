@@ -22,7 +22,7 @@ def _gemini_format() -> dict:
         "category": {"type": "string", "enum": list(get_args(Category))},
         "kind": {"type": "string", "enum": list(get_args(Kind))},
         "text": {"type": "string"},
-        "evidence": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "evidence": {"type": "string"},
         "reason": {"type": "string"},
     }
     item = {
@@ -31,8 +31,13 @@ def _gemini_format() -> dict:
         "required": list(fields),
         "additionalProperties": False,
     }
-    groups = {
-        name: {"type": "array", "items": item} for name in ("confirmed", "unclear", "missing")
+    groups = {name: {"type": "array", "items": item} for name in ("confirmed", "unclear")}
+    # Absence cannot have a source span. RawRequirement supplies None when
+    # omitted, so Gemini cannot attach unrelated evidence to missing decisions.
+    absent = {key: value for key, value in fields.items() if key != "evidence"}
+    groups["missing"] = {
+        "type": "array",
+        "items": {**item, "properties": absent, "required": list(absent)},
     }
     schema = {
         "type": "object",
