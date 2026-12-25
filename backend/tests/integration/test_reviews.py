@@ -396,3 +396,39 @@ def test_hosting_answers_must_agree_on_platform():
     result = review(base, {"Q-002": "Use AWS", "Q-003": "We will manage hosting on Azure."})
     assert [q.status for q in result.decisions] == ["unanswered", "conflict", "conflict"]
     assert result.requirements == base.requirements
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Email reminders are undecided.",
+        "Possible email reminders",
+        "Email reminders may be needed.",
+        "Email reminders require confirmation.",
+    ],
+)
+def test_florist_feature_status_is_not_part_of_the_feature_name(label):
+    base = COLLEGE.model_copy(deep=True)
+    evidence = "We may want email reminders, but they are undecided."
+    base.original_request = base.original_request.replace(
+        base.requirements.unclear[0].evidence, evidence
+    )
+    base.requirements.unclear[0].text = label
+    base.requirements.unclear[0].evidence = evidence
+    result = review(base, {"Q-001": "Include email reminders."})
+    assert (
+        result.decisions[0].text.lower()
+        == "should we include email reminders in the initial release?"
+    )
+    assert result.decisions[0].status == "resolved"
+    assert result.requirements.confirmed[-1].evidence == evidence
+    assert (
+        review(base, {"Q-001": "Email reminders are required for launch."}).decisions[0].status
+        == "resolved"
+    )
+    for value in [
+        "Include email.",
+        "Include email reminders if approved.",
+        "Include email reminders in phase two.",
+    ]:
+        assert review(base, {"Q-001": value}).decisions[0].status == "unresolved"

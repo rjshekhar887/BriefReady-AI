@@ -68,6 +68,25 @@ GENERIC = _content_tokens(
 )
 
 
+def feature_subject(text: str) -> str:
+    """Remove status wording from model labels, never from evidence or client answers."""
+    subject = re.sub(
+        r"^(?:whether to include|(?:potential |possible )?inclusion of|optional|possible|potential) ",
+        "",
+        text.strip(),
+        flags=re.IGNORECASE,
+    )
+    return re.sub(
+        r"\s+(?:(?:needs?|requires?) (?:finalization|confirmation)|"
+        r"(?:(?:is|are|remains?) (?:still )?|(?:has|have) )?(?:undecided|unconfirmed|optional|"
+        r"not (?:yet |been |been fully )?(?:finalized|confirmed|decided))|"
+        r"(?:may|might) be (?:needed|required))[.?!]*$",
+        "",
+        subject,
+        flags=re.IGNORECASE,
+    ).rstrip(".?")
+
+
 def question_groups(base: AnalysisResult):
     # V1 may group "hosting provider" and "hosting owner" under provision.
     # Split independent decisions before assigning stable review IDs.
@@ -107,18 +126,12 @@ def questions_for(base: AnalysisResult) -> list[Decision]:
             item.category in {"scope", "functionality", "technical"}
             and not _is_conflict(item)
             and re.search(
-                r"\b(might|maybe|optional|possibly|undecided|not (?:been )?finalized)\b",
+                r"\b(might|maybe|may want|may need|optional|possibly|undecided|not (?:been )?finalized)\b",
                 item.evidence or "",
                 re.IGNORECASE,
             )
         ):
-            subject = re.sub(
-                r"\s+(?:needs?|requires?) (?:finalization|confirmation).*",
-                "",
-                item.text,
-                flags=re.IGNORECASE,
-            )
-            text = f"Should we include {subject.rstrip('.?')} in the initial release?"
+            text = f"Should we include {feature_subject(item.text)} in the initial release?"
         decisions.append(Decision(**{**q.model_dump(), "text": text}))
     return decisions
 
@@ -155,7 +168,7 @@ def feature_directive(value: str) -> tuple[bool, str] | None:
     if directive:
         return directive.re is EXCLUDE, value[directive.end() :]
     passive = re.fullmatch(
-        r"(.+?) (?:is|must be|should be|will be) (required|included|excluded|not included|out of scope)",
+        r"(.+?) (?:is|are|must be|should be|will be) (required|included|excluded|not included|out of scope)",
         value,
         re.IGNORECASE,
     )
@@ -297,12 +310,13 @@ def classify(item: Requirement, question: Decision, value: str) -> Kind | None:
         ) or re.search(r"\d", re.sub(r"\bv1\b", "", subject, flags=re.IGNORECASE)):
             return None
         terms = topic(subject)
-        supported = topic(item.text) | topic(item.evidence or "")
+        feature = topic(feature_subject(item.text))
+        supported = feature | topic(item.evidence or "")
         if (
             terms
             and terms <= supported
-            and terms & topic(item.text)
-            and (topic(item.text) & topic(item.evidence or item.text)) <= terms
+            and terms & feature
+            and (feature & topic(item.evidence or item.text)) <= terms
         ):
             return "exclusion" if negative else "deliverable"
         return None
