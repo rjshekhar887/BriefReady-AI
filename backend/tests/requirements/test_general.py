@@ -1,0 +1,107 @@
+import json
+from pathlib import Path
+import pytest
+from app.engines.requirements.normalization import normalize_extraction
+from app.engines.requirements.engine import _analyze_with_provider
+from app.engines.brief.questions import generate_clarification_questions
+from app.core.errors import AppError, ContractValidationError
+
+folder = Path(__file__).parent / "general"
+
+
+def item(t, k="deliverable", e=None):
+    return dict(category="functionality", kind=k, text=t, evidence=e or t, reason="Explicit source")
+
+
+def raw(*confirmed):
+    return dict(confirmed=list(confirmed), unclear=[], missing=[])
+
+
+@pytest.mark.parametrize(
+    "line", [line for f in folder.glob("*.txt") for line in f.read_text().splitlines()]
+)
+def test_domains(line):
+    _, *parts = line.split("|")
+    source = " ".join(x.lstrip("!?+") for x in parts)
+    data = raw()
+    for part in parts:
+        t = part.lstrip("!?+")
+        if part.startswith("+"):
+            data["unclear"].append(item("Conflict — " + t.split(".")[0][8:], "decision", t))
+        elif part.startswith("?") or any(
+            v in t for v in ("undecided", "not been", "remain open", "remains open")
+        ):
+            data["unclear"].append(item(t, "decision"))
+        else:
+            data["confirmed"].append(
+                item(t, "exclusion" if part.startswith("!") else "deliverable")
+            )
+    result = normalize_extraction(data, source)
+    g = result.requirements
+    for i in g.confirmed + g.unclear:
+        assert i.evidence in source
+    for part in parts:
+        if part.startswith(("?", "+")):
+            assert any(i.evidence == part[1:] for i in g.unclear)
+        elif part.startswith("!"):
+            assert any(i.kind == "exclusion" and i.evidence == part[1:] for i in g.confirmed)
+        else:
+            assert any(i.evidence.startswith(part.split(",")[0]) for i in g.confirmed)
+    if data["unclear"]:
+        assert generate_clarification_questions(result)
+
+
+def test_food():
+    s = json.loads((folder / "food.json").read_text())["request_text"]
+    parts = s.split("\n\n")
+    d = raw(*(item(parts[i]) for i in (0, 1, 2, 3, 4, 9, 10, 11)), item(parts[12], "exclusion"))
+    d["unclear"] = [item("Conflict — online payments", "decision", parts[6])] + [
+        item(parts[i], "decision") for i in (5, 7, 8, 13)
+    ]
+    result = normalize_extraction(d, s)
+    assert len(s) == 1373
+    for index in (5, 8):
+        scope, details = parts[index].split(", but ")
+        assert any(i.text == scope for i in result.requirements.confirmed)
+        assert any(i.text == details.rstrip(".") for i in result.requirements.unclear)
+    assert any(
+        "online payments" in q.text.lower() for q in generate_clarification_questions(result)
+    )
+    with pytest.raises(ContractValidationError):
+        normalize_extraction(raw(item(parts[7])), s)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("unrelated", [False, True])
+async def test_targeted_patch(unrelated):
+    first = "List houses."
+    second = "Show prices."
+
+    class Provider:
+        calls = 0
+
+        async def extract_json(self, system, user, **kw):
+            self.calls += 1
+            if self.calls == 1:
+                return raw(item(first), item("Show prices and addresses", "deliverable", second))
+            assert "ONLY corrections" in user
+            return raw(item(first if unrelated else second))
+
+    p = Provider()
+    if unrelated:
+        with pytest.raises(AppError):
+            await _analyze_with_provider(first + " " + second, p)
+    else:
+        result = await _analyze_with_provider(first + " " + second, p)
+        assert [i.text for i in result.requirements.confirmed] == [first, second]
+    assert p.calls == 2
+
+
+def test_resource_condition_is_local():
+    budget = "The budget is ₹3,00,000."
+    date = "Launch by May 15, 2027."
+    feature = "We might add reports if the budget permits."
+    s = " ".join([feature, budget, date])
+    assert len(normalize_extraction(raw(item(budget), item(date)), s).requirements.confirmed) == 2
+    with pytest.raises(ContractValidationError):
+        normalize_extraction(raw(item("reports", "deliverable", feature)), s)

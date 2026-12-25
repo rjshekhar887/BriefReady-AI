@@ -26,6 +26,7 @@ Preserve numbers, dates, quantities, exclusions and qualifiers. Do not convert s
 For opposing instructions about the same feature, emit ONE unclear decision. Its text must be "Conflict — " followed by the exact repeated feature phrase. Its evidence MUST quote both complete opposing statements together, including all intervening text and whitespace. Explain the disagreement in reason. Never confirm or exclude either side separately.
 If a feature is requested but its details are undecided, include the feature in confirmed AND the undecided details in unclear. Keep conditional or suggested additions (including "considering") and explicitly undecided matters in unclear. For "We need X, but the details are undecided" always emit a confirmed deliverable "We need X" and a separate unclear decision about the details. Use short exact feature phrases for optional feature labels and preserve qualifiers in full evidence and reason. For undecided details use the exact detail clause. Do not combine a firm request with its undecided details. A shared adjective alone does not imply a conflict. Group related lists by actor and copy each complete confirmed sentence as both text and evidence wherever possible. Keep reasons short.
 
+A calendar date containing a month name is not a tentative feature. Separate the budget and deadline. When extracting a conflict, include the whole span with both positions and keep narrower exclusions independent. Never merge a requested feature with unresolved implementation settings. Preserve every actor, action and constraint. Group only related actions for the same actor.
 Return JSON only with exactly these top-level keys:
 {"confirmed":[...],"unclear":[...],"missing":[...]}
 
@@ -62,7 +63,7 @@ def build_repair_user_prompt_with_feedback(
         else ""
     )
     return (
-        "Repair the previous extraction. Regenerate all groups from the full source. Return valid JSON only in the exact required shape. "
+        "Repair the previous extraction. Use the full source as context. Follow the repair scope below. Return valid JSON only in the exact required shape. "
         "Do not invent evidence or requirements. Correct any polarity, exclusion, qualifier, "
         "quantity, date, responsibility, or unsupported-claim error. Reconsider the complete "
         "local source context, not only the quoted feature words. Copy evidence verbatim from "

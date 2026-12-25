@@ -1,0 +1,18 @@
+education|Build a student portal.|We need grade reports, but the report format has not been decided.
+healthcare|Create a patient directory.|Visits are mandatory, yet the duration is undecided.
+commerce|Build a cart.|Discounts are required, but their limits are undecided.
+delivery|List the available shops.|We require courier tracking, but the provider has not been finalized.
+banking|Build a savings calculator.|The launch date is May 12, 2028.
+logistics|Manage vehicle routes.|Deliver by 12 May 2029.
+travel|List rural stays.|Our budget is ₹1,20,000.
+hr|Build a staff handbook.|Publish by May 1st, 2029.
+inventory|Count spare parts.|Use PostgreSQL.
+property|List available houses.|Show floor plans.
+events|Register guests.|Register guests.
+saas|Build a shared editor.|Store version history.
+education|Create online lessons.|Include support for Spanish.
+healthcare|Print lab results.|We need alerts, while the timing remains open.
+commerce|Create a watch store.|Customers must compare watches.
+delivery|Track orders.|Customers must rate couriers.
+banking|Manage employee expenses.|Approvals are mandatory, but the thresholds remain open.
+travel|Create a walking tour.|Include audio guides.

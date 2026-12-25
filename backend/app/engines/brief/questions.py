@@ -546,10 +546,11 @@ def _already_confirmed(
     requirement: Requirement, confirmed: Iterable[Requirement]
 ) -> bool:
     confirmed_items = list(confirmed)
-    if _excluded_by_confirmed(requirement, confirmed_items):
-        return True
+    # A broad feature-family exclusion cannot resolve opposing source instructions.
     if _is_conflict(requirement):
         return False
+    if _excluded_by_confirmed(requirement, confirmed_items):
+        return True
     return any(
         _confirmed_resolves(requirement, item)
         for item in confirmed_items
