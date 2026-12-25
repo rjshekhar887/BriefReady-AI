@@ -37,6 +37,7 @@ const GROUP_META = {
 } as const;
 
 interface Selection {
+  answers?: Record<string,string>;
   selected?: string;
   select: (id: string) => void;
 }
@@ -95,6 +96,9 @@ function RequirementCard({
           </p>
         )}
       </div>
+      {selection.answers?.[requirement.id] && <p className="mt-3 whitespace-pre-wrap rounded-lg bg-indigo-50 p-3 text-sm text-indigo-900">
+        <strong>Client answer</strong> · {selection.answers[requirement.id]}
+      </p>}
       <div className="mt-3 flex gap-2 text-sm leading-6 text-slate-600">
         <Info className="mt-1 h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
         <p>
@@ -149,8 +153,8 @@ function RequirementGroup({
   );
 }
 
-export function RequirementWorkspace({ result, traces = [], initial }: {
-  result: ProjectResult; traces?: Trace[]; initial?: string;
+export function RequirementWorkspace({ result, traces = [], initial, answers }: {
+  result: ProjectResult; traces?: Trace[]; initial?: string; answers?: Record<string,string>;
 }) {
   const [selected, select] = useState(initial);
   const item = Object.values(result.requirements).flat().find((r: Requirement) => r.id === selected);
@@ -182,7 +186,7 @@ export function RequirementWorkspace({ result, traces = [], initial }: {
       <div className="min-w-0 space-y-8">
         {(["confirmed", "unclear", "missing"] as const).map((group) => (
           <RequirementGroup
-            selection={{ selected, select }}
+            selection={{ selected, select, answers }}
             key={group}
             group={group}
             items={result.requirements[group]}

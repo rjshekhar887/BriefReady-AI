@@ -1,3 +1,4 @@
+import { asReview } from "./reviewFixture";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,7 +9,7 @@ function mockSuccess() {
   return vi.fn().mockResolvedValue({
     ok: true,
     status: 200,
-    json: async () => fixture,
+    json: async () => asReview(fixture),
   });
 }
 
@@ -92,7 +93,7 @@ describe("BriefReady AI frontend", () => {
     resolveFetch({
       ok: true,
       status: 200,
-      json: async () => fixture,
+      json: async () => asReview(fixture),
     });
   });
 
@@ -104,7 +105,7 @@ describe("BriefReady AI frontend", () => {
       .mockResolvedValueOnce({
         ok: true,
         status: 200,
-        json: async () => fixture,
+        json: async () => asReview(fixture),
       });
     vi.stubGlobal("fetch", fetchMock);
     render(<App />);
@@ -202,7 +203,7 @@ describe("BriefReady AI frontend", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
       ok: true,
       status: 200,
-      json: async () => emptyFixture,
+      json: async () => asReview(emptyFixture),
     }));
     render(<App />);
 
@@ -283,7 +284,7 @@ describe("BriefReady AI frontend", () => {
       .mockResolvedValueOnce({
         ok: true,
         status: 200,
-        json: async () => fixture,
+        json: async () => asReview(fixture),
       })
       .mockReturnValueOnce(secondResponse);
     vi.stubGlobal("fetch", fetchMock);
@@ -311,7 +312,7 @@ describe("BriefReady AI frontend", () => {
     resolveSecond({
       ok: true,
       status: 200,
-      json: async () => structuredClone(fixture),
+      json: async () => asReview(structuredClone(fixture)),
     });
     await waitFor(() =>
       expect(screen.queryByRole("status")).not.toBeInTheDocument(),
@@ -337,7 +338,7 @@ describe("BriefReady AI frontend", () => {
       .mockResolvedValueOnce({
         ok: true,
         status: 200,
-        json: async () => fixture,
+        json: async () => asReview(fixture),
       })
       .mockRejectedValueOnce(new Error("network"));
     vi.stubGlobal("fetch", fetchMock);
@@ -375,7 +376,7 @@ describe("BriefReady AI frontend", () => {
       .mockResolvedValueOnce({
         ok: true,
         status: 200,
-        json: async () => fixture,
+        json: async () => asReview(fixture),
       })
       .mockRejectedValueOnce(new Error("network"));
     vi.stubGlobal("fetch", fetchMock);

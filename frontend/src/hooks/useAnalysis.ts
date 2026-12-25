@@ -4,9 +4,11 @@ import type { ProjectResult } from "../types/contracts";
 
 export type AnalysisStatus = "idle" | "loading" | "success" | "error";
 
-export function useAnalysis() {
+export function useAnalysis<T extends ProjectResult = ProjectResult>(
+  send: (text: string, signal: AbortSignal) => Promise<T> = analyzeRequest as (text: string, signal: AbortSignal) => Promise<T>,
+) {
   const [status, setStatus] = useState<AnalysisStatus>("idle");
-  const [result, setResult] = useState<ProjectResult | null>(null);
+  const [result, setResult] = useState<T | null>(null);
   const [analyzedRequest, setAnalyzedRequest] = useState("");
   const [error, setError] = useState<ApiError | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
@@ -24,7 +26,7 @@ export function useAnalysis() {
     setError(null);
 
     try {
-      const response = await analyzeRequest(requestText, controller.signal);
+      const response = await send(requestText, controller.signal);
       if (
         sequence !== sequenceRef.current ||
         controller.signal.aborted
@@ -53,7 +55,7 @@ export function useAnalysis() {
       );
       setStatus("error");
     }
-  }, []);
+  }, [send]);
 
   const retry = useCallback(() => {
     if (lastRequestRef.current) {
