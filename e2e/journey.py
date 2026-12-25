@@ -141,7 +141,12 @@ def journey(browser, width):
 
 def run():
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(executable_path=shutil.which("chromium"))
+        executable = (
+            shutil.which("google-chrome")
+            if os.getenv("GITHUB_ACTIONS")
+            else shutil.which("chromium")
+        )
+        browser = pw.chromium.launch(executable_path=executable)
         for width in [1366, 390]:
             journey(browser, width)
         for scenario in SCENARIOS[1:]:

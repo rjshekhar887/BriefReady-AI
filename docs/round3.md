@@ -43,7 +43,7 @@ Critical issues remain visible regardless of the total. The no-deliverable fallb
 
 ## Verification and release
 
-Local candidate checks passed 269 pytest cases (one optional live-provider skip), 38 Vitest tests, Python compilation and dependency checks, TypeScript and Vite production build. Chromium passed the two college runs at 1366 and 390 pixels plus six additional scenarios. The production v1 health, readiness, CORS response, schema and synthetic college POST were verified. No local provider key was available. The candidate has not been deployed. CI status belongs to the feature PR.
+Local candidate checks passed 269 pytest cases (one optional live-provider skip), 38 Vitest tests, Python compilation and dependency checks, TypeScript and Vite production build. Chromium passed the two college runs at 1366 and 390 pixels plus six additional scenarios. The production v1 health, readiness, CORS response, schema and synthetic college POST were verified. No local provider key was available. Vercel built a protected preview. Production Render briefly returned 502, recovered to healthy and ready, and returned 404 for the v2 schema. The production origin passed preflight and the branch preview origin was rejected. Use an authorized staging service with its exact preview origin allowed. The candidate has not been released to production. CI status belongs to the feature PR.
 
 Baseline passed 234 pytest cases plus one opt-in skip and 33 Vitest tests. See the [workflow](../.github/workflows/checks.yml) for the CI commands. App.test.tsx now wraps the original sample in the v2 response shape while preserving its assertions and the separate v1 client tests. No backend or frontend runtime dependency was added.
 
@@ -56,7 +56,7 @@ VITE_API_BASE_URL=http://127.0.0.1:8112 npm run build --prefix frontend
 python e2e/journey.py
 ~~~
 
-The script starts a loopback fixture provider, real API and static build on ports 8113, 8112 and 4174. It uses a saved synthetic extraction from the public API and exercises the actual provider adapter, normalization, evidence validators, generation, React UI and clipboard. The production app never loads those fixtures. Rebuild for the desired deployment origin after testing.
+CI uses the hosted runner's Chrome. Locally the script uses system Chromium or the Playwright installation. The script starts a loopback fixture provider, real API and static build on ports 8113, 8112 and 4174. It uses a saved synthetic extraction from the public API and exercises the actual provider adapter, normalization, evidence validators, generation, React UI and clipboard. The production app never loads those fixtures. Rebuild for the desired deployment origin after testing.
 
 1. Review the feature PR into develop. Require successful integration checks. Test a configured staging provider, including the college walkthrough, before the separate reviewed release PR from develop to main. Record current Render and Vercel deployment IDs and settings.
 2. After approval, deploy that reviewed SHA on Render first. The blueprint disables automatic deployment. Configure existing LLM variables and exact CORS origins. Keep REVIEW_SIGNING_KEY private, stable and shared across workers. Use at least 32 random bytes. The blueprint generates a value for new services. A blank key uses a single-process random key and restarts invalidate in-flight reviews. Rotation requires fresh analysis.

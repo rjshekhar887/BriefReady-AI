@@ -64,7 +64,8 @@ jobs:
       - name: Install browser test dependencies
         run: |
           python -m pip install -r backend/requirements.txt playwright==1.62.0
-          python -m playwright install --with-deps chromium
+          # Use the hosted runner's Chrome instead of downloading a second browser.
+          google-chrome --version
       - name: Build and test the review journey with the local provider
         env:
           VITE_API_BASE_URL: http://127.0.0.1:8112
