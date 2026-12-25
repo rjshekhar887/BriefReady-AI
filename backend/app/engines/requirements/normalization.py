@@ -10,6 +10,7 @@ from app.core.errors import ContractValidationError
 from app.core.validation import validate_analysis
 from app.engines.requirements.evidence import (
     MissingConflictLabel,
+    _content_tokens,
     expand_exclusion_evidence,
     verify_exact_evidence,
     verify_missing_evidence,
@@ -112,6 +113,45 @@ def _separate_requested_features(parsed: RawRequirementGroups, source: str) -> N
             record("split_details")
 
 
+_EXPLICIT_EXCLUSION = re.compile(
+    r"(?:^|(?<=[.!?])\s+)(?P<quote>(?:do not include|exclude) "
+    r"(?P<subject>[\w -]{2,90})(?:[.!]|$))",
+    re.IGNORECASE,
+)
+
+
+def _retain_unopposed_exclusions(parsed: RawRequirementGroups, source: str) -> None:
+    """Recover only standalone, unqualified directives with no competing mentions."""
+    for match in _EXPLICIT_EXCLUSION.finditer(source):
+        quote = match["quote"]
+        if any(
+            i.evidence and (quote in i.evidence or i.evidence in quote)
+            for i in parsed.confirmed + parsed.unclear
+        ):
+            continue
+        subject = match["subject"]
+        if re.search(
+            r"\b(if|until|unless|when|except|but|without|depending|only|yet|for now)\b",
+            subject,
+            re.I,
+        ):
+            continue
+        tokens = _content_tokens(subject.lower())
+        rest = source[: match.start("quote")] + " " + source[match.end("quote") :]
+        if not tokens or tokens & _content_tokens(rest.lower()):
+            continue
+        parsed.confirmed.append(
+            RawRequirement(
+                category="scope",
+                kind="exclusion",
+                text=quote,
+                evidence=quote,
+                reason="Explicit exclusion in the request.",
+            )
+        )
+        record("retained_exclusion")
+
+
 class ItemFailures(ContractValidationError):
     """Keep accepted items private until replacement items pass full validation."""
 
@@ -125,6 +165,7 @@ class ItemFailures(ContractValidationError):
 def normalize_extraction(raw: dict, original_request: str) -> AnalysisResult:
     parsed = RawRequirementGroups.model_validate(raw)
     _separate_requested_features(parsed, original_request)
+    _retain_unopposed_exclusions(parsed, original_request)
 
     normalized: dict[str, list[Requirement]] = {
         "confirmed": [],
@@ -142,6 +183,17 @@ def normalize_extraction(raw: dict, original_request: str) -> AnalysisResult:
             try:
                 if group_name == "missing":
                     verify_missing_evidence(evidence)
+                    if item.kind == "exclusion":
+                        if any(
+                            r.kind == "exclusion"
+                            and r.text.casefold().rstrip(".") == text.casefold().rstrip(".")
+                            for r in normalized["confirmed"]
+                        ):
+                            record("duplicate_exclusion")
+                            continue
+                        raise ContractValidationError(
+                            "An exclusion needs a verified negative source quote"
+                        )
                 else:
                     if item.kind == "exclusion":
                         evidence = expand_exclusion_evidence(original_request, evidence)
@@ -158,9 +210,9 @@ def normalize_extraction(raw: dict, original_request: str) -> AnalysisResult:
                 failures.append((exc, item))
                 continue
 
-            evidence_key = evidence
+            evidence_key = evidence.rstrip(" .,") if evidence else None
             duplicate_key = (
-                " ".join(text.lower().split()),
+                " ".join(text.lower().split()).rstrip(" .,"),
                 item.category,
                 item.kind,
                 evidence_key,

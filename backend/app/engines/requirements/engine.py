@@ -222,7 +222,7 @@ async def _analyze_with_provider(
                         def label(value):
                             return re.sub(
                                 r"^(?:but|yet|while|although) ", "", value.lower()
-                            ).rstrip(" .")
+                            ).rstrip(" .,")
 
                         return (r.kind == "exclusion", label(r.text), label(r.evidence or ""))
 

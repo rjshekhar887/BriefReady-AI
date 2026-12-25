@@ -211,6 +211,11 @@ def _decision_dimension(requirement: Requirement) -> str:
         r"\b(project budget|total budget|budget amount|project cost)\b", text
     ):
         return "budget.amount"
+    # A delivery date does not establish the duration of a separate service.
+    if requirement.category == "timeline" and re.search(
+        r"\b(duration|period|retention|frequency|interval)\b", requirement.text, re.I
+    ):
+        return f"duration:{_normalized(requirement.text)}"
     if requirement.category == "timeline" or re.search(
         r"\b(deadline|delivery date|due date|deliver by|asap)\b", text
     ):
@@ -631,6 +636,8 @@ def _question_text(
         return "What visual references or design examples should be followed?"
     if dimension == "timeline.milestones":
         return "What milestones or review dates are required?"
+    if dimension.startswith("duration:"):
+        return f"Could you specify the {requirement.text.strip().rstrip('.?')}?"
     if dimension == "timeline.deadline":
         return "What is the exact delivery deadline?"
     if dimension == "budget.payment_schedule":
