@@ -13,7 +13,7 @@ Configure these backend environment variables:
 - `LLM_MODEL`: provider model name
 - `LLM_TIMEOUT_SECONDS`: timeout in seconds, default `30`
 
-The provider uses `/chat/completions`, bearer authorization, a JSON-object response format, and HTTPX timeouts. If a provider rejects `response_format`, the engine retries once with a JSON-only prompt and strict local parsing instead. This compatibility retry, transient provider retry, and invalid-output repair all share a hard limit of two provider calls per analysis.
+The provider uses `/chat/completions`, bearer authorization, a JSON-object response format, and HTTPX timeouts. If a provider rejects `response_format`, the engine retries once with a JSON-only prompt and strict local parsing instead. This compatibility retry, transient provider retry, and invalid-output repair all share a hard limit of three provider calls per analysis.
 
 The genuine provider smoke test is skipped by default, even when credentials are present. To explicitly permit a real (potentially billable) request, set `BRIEFREADY_RUN_LLM_SMOKE=1` in addition to the provider configuration variables.
 

@@ -49,8 +49,8 @@ and ensure the backend CORS origins include the deployed frontend URL.
 
 ## Behavior
 
-- Calls `POST ${VITE_API_BASE_URL}/api/v1/analyze`.
-- Validates the canonical `ProjectResult` response before rendering.
+- Uses the [v2 review API](../docs/round3.md) for analysis and regeneration.
+- Validates source, decisions, references, assessment and Unicode spans before rendering.
 - Preserves the original request text after errors.
 - Prevents duplicate submissions and protects current edits before a new
   analysis replaces the generated draft.
