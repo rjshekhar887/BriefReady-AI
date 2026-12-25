@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=ROOT / ".env", env_file_encoding="utf-8", extra="ignore", hide_input_in_errors=True
     )
+    review_signing_key: SecretStr = SecretStr("")
     llm_base_url: str = ""
     llm_api_key: SecretStr = SecretStr("")
     llm_model: str = ""
@@ -24,6 +25,14 @@ class Settings(BaseSettings):
     rate_limit_requests: int = Field(default=15, ge=0, le=1000)
     rate_limit_window_seconds: int = Field(default=60, ge=1, le=3600)
     max_concurrent_analyses: int = Field(default=4, ge=1, le=64)
+
+    @field_validator("review_signing_key")
+    @classmethod
+    def validate_signing_key(cls, value: SecretStr) -> SecretStr:
+        key = value.get_secret_value()
+        if key and len(key.strip().encode()) < 32:
+            raise ValueError("Use at least 32 bytes for the review key")
+        return value
 
     @field_validator("llm_base_url")
     @classmethod

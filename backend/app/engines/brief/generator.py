@@ -2,6 +2,7 @@
 
 from app.schemas.models import (
     AnalysisResult,
+    RequirementGroups,
     BriefItem,
     BriefSection,
     ProjectBrief,
@@ -33,13 +34,14 @@ def _section_for(category: str, kind: str) -> SectionKey:
     return _CATEGORY_TO_SECTION[category]
 
 
-def generate_project_brief(analysis: AnalysisResult) -> ProjectBrief:
+def generate_project_brief(analysis: AnalysisResult | RequirementGroups) -> ProjectBrief:
     items_by_section: dict[SectionKey, list[BriefItem]] = {
         key: [] for key in SECTION_ORDER
     }
     indexes: dict[tuple[SectionKey, str], BriefItem] = {}
 
-    for requirement in analysis.requirements.confirmed:
+    groups = analysis.requirements if isinstance(analysis, AnalysisResult) else analysis
+    for requirement in groups.confirmed:
         key = _section_for(requirement.category, requirement.kind)
         item_key = (key, requirement.text)
         existing = indexes.get(item_key)

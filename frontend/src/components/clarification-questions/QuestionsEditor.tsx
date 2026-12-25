@@ -120,7 +120,7 @@ export function QuestionsEditor({
                               ? "User draft"
                               : question.edited
                                 ? "Edited draft"
-                                : "AI-generated"}
+                                : "Generated from requirements"}
                           </p>
                           <p className="text-xs text-slate-500">
                             References: {question.requirement_ids.join(", ")}
