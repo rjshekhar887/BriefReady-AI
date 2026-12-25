@@ -144,7 +144,11 @@ def questions_for(base: AnalysisResult) -> list[Decision]:
             r"(.+?) (?:are undecided|remain open|have not (?:yet )?been (?:decided|defined|finalized))\.?",
             item.text.strip(), re.IGNORECASE,
         )
-        if open_details and not _is_conflict(item) and item.category=="functionality":
+        if (
+            open_details and not _is_conflict(item) and item.category == "functionality"
+            and re.search(r"\b(?:rules|limits|settings|details|criteria|formats|thresholds|requirements)\b",
+                          open_details.group(1), re.IGNORECASE)
+        ):
             text = f"Could you specify {open_details.group(1)}?"
         decisions.append(Decision(**{**q.model_dump(), "text": text}))
     return decisions
