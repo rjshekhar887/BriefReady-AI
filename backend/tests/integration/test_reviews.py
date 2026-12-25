@@ -267,3 +267,132 @@ def test_opposing_answers_do_not_confirm_each_other():
     result = review(base, {"Q-001": QR, "Q-002": "Exclude QR attendance tracking"})
     assert [q.status for q in result.decisions[:2]] == ["conflict", "conflict"]
     assert result.requirements == base.requirements
+
+
+@pytest.mark.parametrize(
+    "answer,kind",
+    [
+        ("No, please don’t include QR‑based attendance.", "exclusion"),
+        ("Please exclude QR attendance from the first release.", "exclusion"),
+        ("QR attendance is out of scope.", "exclusion"),
+        ("QR attendance is required for launch.", "deliverable"),
+        ("QR-based attendance tracking must be included.", "deliverable"),
+        ("Yes, please include QR-based attendance in v1.", "deliverable"),
+        ("Include QR attendance in phase one.", "deliverable"),
+    ],
+)
+def test_explicit_feature_language(answer, kind):
+    result = review(COLLEGE, {"Q-001": answer})
+    decision = result.decisions[0]
+    assert decision.status == "resolved"
+    assert decision.answer == answer
+    assert result.requirements.confirmed[-1].kind == kind
+    assert result.requirements.confirmed[-1].evidence == COLLEGE.requirements.unclear[0].evidence
+    assert len(result.deliverables) == len(review(COLLEGE, {}).deliverables) + (
+        kind == "deliverable"
+    )
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "Include QR attendance in phase two.",
+        "Include QR attendance in release three.",
+        "Include QR attendance for version two.",
+        "Include QR attendance if finance signs off.",
+        "Include QR attendance only for volunteers.",
+        "Include QR attendance but don’t include QR attendance.",
+        "Yes, exclude QR attendance.",
+        "No, include QR attendance.",
+        "Include QR attendance. Skip QR attendance.",
+    ],
+)
+def test_no_accidental_launch_commitment(answer):
+    result = review(COLLEGE, {"Q-001": answer})
+    assert result.decisions[0].status != "resolved"
+    assert result.requirements == COLLEGE.requirements
+    assert result.assessment.score <= 68
+
+
+@pytest.mark.parametrize(
+    "answer",
+    ["We'll manage hosting on AWS.", "We will host it on AWS.", "Please deploy to Vercel."],
+)
+def test_explicit_hosting_variants(answer):
+    assert review(COLLEGE, {"Q-002": answer}).decisions[1].status == "resolved"
+
+
+def test_ownership_is_separate_from_hosting_platform():
+    base = COLLEGE.model_copy(deep=True)
+    base.requirements.missing.append(
+        base.requirements.missing[0].model_copy(
+            update={
+                "id": "REQ-011",
+                "text": "Hosting ownership",
+                "reason": "Hosting account owner unknown.",
+            }
+        )
+    )
+    result = review(base, {"Q-002": "Use AWS"})
+    assert [q.status for q in result.decisions] == ["unanswered", "resolved", "unanswered"]
+    assert result.requirements.missing[0].id == "REQ-011"
+    assert review(base, {"Q-003": "Use AWS"}).decisions[2].status == "unresolved"
+    assert (
+        review(base, {"Q-003": "Our team will handle hosting."}).decisions[2].status == "resolved"
+    )
+
+
+@pytest.mark.parametrize(
+    "answer,status",
+    [
+        ("The budget is INR 50000.00.", "unresolved"),
+        ("Budget is ₹50.", "conflict"),
+        ("The deadline is 2027-01-30.", "unresolved"),
+        ("Deadline is 30 January 2028.", "conflict"),
+        ("The deadline is January 30th, 2027.", "unresolved"),
+    ],
+)
+def test_existing_commitment_comparison(answer, status):
+    result = review(COLLEGE, {"Q-001": answer})
+    assert result.decisions[0].status == status
+    assert result.requirements == COLLEGE.requirements
+
+
+@pytest.mark.parametrize(
+    "amount,valid",
+    [
+        ("₹10,00", False),
+        ("₹0", False),
+        ("₹1,50,000", True),
+        ("INR 50,000", True),
+        ("USD 25,000.50", True),
+    ],
+)
+def test_budget_format(amount, valid):
+    decision = review(fixture("result"), {"Q-002": amount}).decisions[1]
+    assert (decision.status == "resolved") == valid
+
+
+def test_negated_blocker_and_shared_terms():
+    base = COLLEGE.model_copy(deep=True)
+    base.requirements.unclear[0].reason = "Not a blocker. Non-blocking decision."
+    base.requirements.confirmed[2].text = "Students can view attendance records"
+    assert review(base, {}).assessment.blockers == 0
+    result = review(base, {"Q-001": "Exclude QR attendance."})
+    assert result.decisions[0].status == "resolved"
+
+
+def test_hosting_answers_must_agree_on_platform():
+    base = COLLEGE.model_copy(deep=True)
+    base.requirements.missing.append(
+        base.requirements.missing[0].model_copy(
+            update={
+                "id": "REQ-011",
+                "text": "Hosting ownership",
+                "reason": "Hosting account owner unknown.",
+            }
+        )
+    )
+    result = review(base, {"Q-002": "Use AWS", "Q-003": "We will manage hosting on Azure."})
+    assert [q.status for q in result.decisions] == ["unanswered", "conflict", "conflict"]
+    assert result.requirements == base.requirements

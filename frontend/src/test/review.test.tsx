@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import App from "../App";
+import { analyzeReview } from "../services/api";
 import { Source, validTrace, type Trace } from "../components/requirement-analysis/Source";
 import { asReview } from "./reviewFixture";
 import fixture from "../../../contracts/fixtures/project-result.json";
@@ -117,11 +118,12 @@ describe("review regeneration", () => {
     });
     updated.questions.shift();
     Object.assign(decision, { answer: "Use blue", status: "resolved" });
-    updated.assessment = { score: 100, blockers: 0, risks: [] };
+    updated.assessment.risks.shift();
+    updated.assessment.score = 37;
     fetch.mockResolvedValueOnce(ok(updated));
     fireEvent.change(field, { target: { value: "Use blue" } });
     fireEvent.click(screen.getByText("Regenerate brief"));
-    await screen.findByText(/Readiness 81 → 100/);
+    await screen.findByText(/Readiness 34 → 37/);
     expect(screen.getByText("Client answer")).toBeVisible();
     fireEvent.click(screen.getByText("Trace source · REQ-004"));
     expect(document.querySelector("mark")?.textContent).toBe("modern");
@@ -130,4 +132,47 @@ describe("review regeneration", () => {
       { question_id: "Q-001", answer: "Use blue" },
     ]);
   });
+});
+
+it("rejects omitted risks, changed classifications and inflated scores", async () => {
+  vi.stubEnv("VITE_API_BASE_URL", "https://test.invalid");
+  for (const change of [
+    (data: typeof first) => {
+      data.assessment.risks.pop();
+    },
+    (data: typeof first) => {
+      data.assessment.score = 100;
+    },
+    (data: typeof first) => {
+      data.requirements.unclear[0].text = "Injected decision";
+    },
+  ]) {
+    const data = structuredClone(first);
+    data.base = first.base;
+    change(data);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(ok(data)));
+    await expect(analyzeReview(fixture.original_request)).rejects.toMatchObject({
+      code: "INVALID_MODEL_OUTPUT",
+    });
+  }
+});
+
+it("verifies the count of overlapping Unicode quotations", () => {
+  const overlap = { ...trace, spans: [], occurrences: 3, status: "ambiguous" as const };
+  const repeated = { ...item, evidence: "🙂🙂" };
+  expect(validTrace("🙂🙂🙂🙂", repeated, overlap)).toBe(true);
+  expect(validTrace("🙂🙂🙂🙂", repeated, { ...overlap, occurrences: 2 })).toBe(false);
+});
+
+it("matches server rounding when the raw score is 62.5", async () => {
+  vi.stubEnv("VITE_API_BASE_URL", "https://test.invalid");
+  const data = structuredClone(first);
+  data.assessment.score = 62;
+  data.assessment.risks.forEach((risk, i) => {
+    const weight = [6, 3, 1, 1, 1, 1, 1, 1][i];
+    risk.weight = weight;
+    risk.severity = weight === 6 ? "high" : weight === 3 ? "moderate" : "minor";
+  });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(ok(data)));
+  expect((await analyzeReview(fixture.original_request)).assessment.score).toBe(62);
 });

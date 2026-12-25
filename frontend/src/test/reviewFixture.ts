@@ -27,9 +27,9 @@ export function asReview({ original_request, ...project }: typeof fixture) {
         };
       }),
     assessment: {
-      score: questions.length ? 81 : null,
+      score: questions.length ? Math.round(2500 / (25 + 6 * questions.length)) : null,
       blockers: 0,
-      risks: questions.slice(0, 1).map((q) => ({
+      risks: questions.map((q) => ({
         question_id: q.id,
         requirement_ids: q.requirement_ids,
         action: q.text,

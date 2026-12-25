@@ -2,11 +2,13 @@
 
 import re
 from datetime import datetime
+from decimal import Decimal
 from typing import Annotated, Literal
 
 from pydantic import Field
 
 from app.engines.brief.questions import (
+    _DATE_PATTERN,
     _EXCLUDED_FEATURES,
     _decision_dimension,
     _is_conflict,
@@ -54,22 +56,45 @@ INCLUDE = re.compile(
     re.IGNORECASE,
 )
 EXCLUDE = re.compile(
-    r"^(?:no,?\s+)?(?:exclude|omit|remove|disable|do not include|don't include|no)\s+",
+    r"^(?:no[,!]?\s+)?(?:please )?(?:exclude|omit|remove|disable|(?:do not|don't) (?:include|add|enable)|no)\s+",
     re.IGNORECASE,
 )
 PLATFORM = r"(?:aws|azure|gcp|google cloud|vercel|render|netlify|digitalocean|shared hosting|client hosting)"
 OWNER = r"(?:(?:the |our )?(?:client|college|customer|developer|agency|vendor|team|university|company)(?: team)?|we)"
-HOSTING = rf"{OWNER} (?:will |shall )?(?:provide|manage|own|maintain|handle|pay for|host)(?: and (?:provide|manage|own|maintain|pay for))? (?:the |our )?(?:{PLATFORM} )?(?:hosting(?: account| infrastructure)?|account|website|site|project)(?: on {PLATFORM})?"
-MONEY = r"(?:₹|\$|€|£|INR|USD|EUR|GBP)\s*\d+(?:,\d{2,3})*(?:\.\d{1,2})?"
+HOSTING = rf"{OWNER} (?:will |shall )?(?:provide|manage|own|maintain|handle|pay for|host)(?: and (?:provide|manage|own|maintain|pay for))? (?:the |our )?(?:{PLATFORM} )?(?:hosting(?: account| infrastructure)?|account|website|site|project|it)(?: on {PLATFORM})?"
+MONEY = r"(?:₹|\$|€|£|INR|USD|EUR|GBP)\s*(?:[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d?(?:,\d{2})+,\d{3}|[1-9]\d*|0)(?:\.\d{1,2})?(?!\d|[.,]\d)"
 GENERIC = _content_tokens(
     "yes please initial first release version launch phase v1 mvp final finalized finalization confirmation tracking feature functionality requested based"
 )
 
 
+def question_groups(base: AnalysisResult):
+    # V1 may group "hosting provider" and "hosting owner" under provision.
+    # Split independent decisions before assigning stable review IDs.
+    items = {r.id: r for r in base.requirements.unclear + base.requirements.missing}
+    index = 0
+    for question in generate_clarification_questions(base):
+        parts: dict[str, list[str]] = {}
+        for rid in question.requirement_ids:
+            title = items[rid].text
+            if re.search(r"\bhosting (?:platform|provider)\b", title, re.IGNORECASE):
+                key = "platform"
+            elif re.search(r"\bhosting (?:responsibilit\w+|owner\w*)\b", title, re.IGNORECASE):
+                key = "owner"
+            else:
+                key = "default"
+            parts.setdefault(key, []).append(rid)
+        for references in parts.values():
+            index += 1
+            yield question.model_copy(
+                update={"id": f"Q-{index:03d}", "requirement_ids": references}
+            )
+
+
 def questions_for(base: AnalysisResult) -> list[Decision]:
     items = {r.id: r for r in base.requirements.unclear + base.requirements.missing}
     decisions = []
-    for q in generate_clarification_questions(base):
+    for q in question_groups(base):
         item = items[q.requirement_ids[0]]
         text = q.text
         # A reason like "no provider specified" can look like an ownership
@@ -106,28 +131,99 @@ def topic(text: str) -> set[str]:
     return words
 
 
+def normalize(value: str) -> str:
+    # Only normalize for matching. Preserve the client's exact words as evidence.
+    value = " ".join(value.split()).removesuffix(".").strip()
+    value = value.replace("’", "'").replace("‑", "-").replace("–", "-")
+    value = re.sub(r"^we'll ", "We will ", value, flags=re.IGNORECASE)
+    return re.sub(
+        r"\b(\d{1,2})(?:st|nd|rd|th)\b(?=,? (?:[A-Za-z]+ )?\d{4}\b)",
+        r"\1",
+        value,
+        flags=re.IGNORECASE,
+    )
+
+
+def feature_directive(value: str) -> tuple[bool, str] | None:
+    value = re.sub(
+        r" (?:in|for|at|from) (?:the )?(?:initial release|first release|launch|v1|mvp|phase (?:one|1)|version (?:one|1))$",
+        "",
+        value,
+        flags=re.IGNORECASE,
+    )
+    directive = EXCLUDE.match(value) or INCLUDE.match(value)
+    if directive:
+        return directive.re is EXCLUDE, value[directive.end() :]
+    passive = re.fullmatch(
+        r"(.+?) (?:is|must be|should be|will be) (required|included|excluded|not included|out of scope)",
+        value,
+        re.IGNORECASE,
+    )
+    if passive:
+        return passive[2].lower() not in {"required", "included"}, passive[1]
+    return None
+
+
+def amounts(value: str) -> set[tuple[str, Decimal]]:
+    result = set()
+    for match in re.finditer(MONEY, value, re.IGNORECASE):
+        currency = match[0].split()[0][:3] if match[0][0].isalpha() else match[0][0]
+        code = {"₹": "INR", "$": "USD", "€": "EUR", "£": "GBP"}.get(currency, currency.upper())
+        result.add((code, Decimal(match[0][len(currency) :].replace(",", "").strip())))
+    return result
+
+
+def dates(value: str) -> set[str]:
+    result = set()
+    for match in _DATE_PATTERN.finditer(value):
+        for fmt in ("%Y-%m-%d", "%B %d %Y", "%b %d %Y", "%d %B %Y", "%d %b %Y"):
+            try:
+                result.add(datetime.strptime(match[0].replace(",", ""), fmt).date().isoformat())
+                break
+            except ValueError:
+                continue
+    return result
+
+
 def conflicts(answer: str, confirmed: list[Requirement]) -> list[str]:
-    """Reject scope reversals before trying any positive decision rule."""
-    negative = bool(EXCLUDE.match(answer))
-    targets = topic(answer)
+    """Compare explicit commitments, never just a common noun or a numeric prefix."""
+    answer = normalize(answer)
+    negative, subject = feature_directive(answer) or (False, answer)
+    targets = topic(subject) - {"online", "native", "system", "live", "based"}
+    money, deadlines = amounts(answer), dates(answer)
+    platforms = set(re.findall(rf"\b{PLATFORM}\b", answer.casefold()))
     ids = []
     for r in confirmed:
-        shared = (targets & topic(r.text)) - {"online", "native", "system", "live", "based"}
-        if (
-            r.category in {"deployment", "responsibility"}
-            and "hosting" in shared
-            and re.search(r"\b(client|we|college|customer)\b", r.text, re.IGNORECASE)
-            and re.search(r"\b(developer|agency|vendor)\b", answer, re.IGNORECASE)
-        ):
-            ids.append(r.id)
-            continue
-        if shared and (r.kind == "exclusion") != negative:
-            ids.append(r.id)
-        elif r.category == "budget" and re.search(MONEY, answer, re.IGNORECASE):
-            if re.search(MONEY, answer, re.IGNORECASE)[0] not in r.text:
+        existing = topic(r.text) - {"online", "native", "system", "live", "based"}
+        shared = targets & existing
+        same = bool(shared) and (
+            targets <= existing
+            or existing <= targets
+            or len(shared) >= 2
+            or bool(shared & _EXCLUDED_FEATURES.keys())
+        )
+        if r.category in {"deployment", "responsibility"} and platforms:
+            previous = set(re.findall(rf"\b{PLATFORM}\b", r.text.casefold()))
+            if previous and previous.isdisjoint(platforms):
                 ids.append(r.id)
-        elif r.category == "timeline" and re.search(
-            r"\b(deadline|deliver by|due by)\b", answer, re.IGNORECASE
+                continue
+        if r.category in {"deployment", "responsibility"} and "hosting" in shared:
+            parties = (r"\b(client|we|college|customer)\b", r"\b(developer|agency|vendor)\b")
+            if any(
+                re.search(a, r.text, re.IGNORECASE) and re.search(b, answer, re.IGNORECASE)
+                for a, b in (parties, parties[::-1])
+            ):
+                ids.append(r.id)
+                continue
+        if (
+            same
+            and (r.kind == "exclusion") != negative
+            or r.category == "budget"
+            and money
+            and money - amounts(r.text)
+            or r.category == "timeline"
+            and deadlines
+            and deadlines - dates(normalize(r.text))
         ):
             ids.append(r.id)
     return ids
@@ -135,7 +231,7 @@ def conflicts(answer: str, confirmed: list[Requirement]) -> list[str]:
 
 def concrete_date(value: str) -> bool:
     value = re.sub(
-        r"^(?:deadline|deliver by|due by|delivery date|by)(?: is|:)?\s+",
+        r"^(?:the )?(?:deadline|deliver by|due by|delivery date|by)(?: is|:)?\s+",
         "",
         value,
         flags=re.IGNORECASE,
@@ -178,10 +274,18 @@ def classify(item: Requirement, question: Decision, value: str) -> Kind | None:
     if (
         item.category in {"functionality", "scope"} or question.text.startswith("Should we include")
     ) and (item.evidence or item.kind == "deliverable"):
-        directive = EXCLUDE.match(value) or INCLUDE.match(value)
+        directive = feature_directive(value)
         if not directive:
             return None
-        subject = value[directive.end() :]
+        negative, subject = directive
+        # The evidence tokenizer deliberately drops number words and many
+        # qualifiers. Reject scheduling and polarity changes before tokenizing.
+        if re.search(
+            r"\b(?:phase|version|release|launch|v1|next|second|third|delay|skip|pending|exclude|remove|disable|omit|include|add|enable|don't|won't|can't|should|must|may|yes)\b",
+            subject,
+            re.IGNORECASE,
+        ):
+            return None
         if _NEGATION_CUE.search(subject) or re.search(
             r"\b(?:and|instead|also|plus)\b|[,;]", subject, re.IGNORECASE
         ):
@@ -200,14 +304,18 @@ def classify(item: Requirement, question: Decision, value: str) -> Kind | None:
             and terms & topic(item.text)
             and (topic(item.text) & topic(item.evidence or item.text)) <= terms
         ):
-            return "exclusion" if EXCLUDE.match(value) else "deliverable"
+            return "exclusion" if negative else "deliverable"
         return None
     if _NEGATION_CUE.search(value):
         return None
     if (
-        dimension == "budget.amount" or (item.category == "budget" and _is_conflict(item))
-    ) and re.fullmatch(
-        rf"(?:(?:our |the )?(?:maximum |project )?budget(?: is|:)? )?{MONEY}", value, re.IGNORECASE
+        (dimension == "budget.amount" or (item.category == "budget" and _is_conflict(item)))
+        and any(n > 0 for _, n in amounts(value))
+        and re.fullmatch(
+            rf"(?:(?:our |the )?(?:maximum |project )?budget(?: is|:)? )?{MONEY}",
+            value,
+            re.IGNORECASE,
+        )
     ):
         return "constraint"
     if (
@@ -215,9 +323,10 @@ def classify(item: Requirement, question: Decision, value: str) -> Kind | None:
     ) and concrete_date(value):
         return "constraint"
     if "hosting" in question.text.lower() or dimension.startswith("deployment."):
+        value = re.sub(r"^please ", "", value, flags=re.IGNORECASE)
         owner = re.fullmatch(HOSTING, value, re.IGNORECASE)
         platform = re.search(rf"\b{PLATFORM}\b", value, re.IGNORECASE)
-        if "who" in question.text.lower():
+        if question.text.lower().startswith("who "):
             return (
                 "decision"
                 if owner and re.search("hosting|account|host ", value, re.IGNORECASE)
@@ -269,28 +378,27 @@ def resolve(
         if q.id not in answers:
             continue
         q.answer = answers[q.id]
-        value = q.answer.strip().removesuffix(".").strip()
+        value = normalize(q.answer)
         items = [open_items[rid] for rid in q.requirement_ids]
         q.status = "unresolved"
         q.explanation = "Give one explicit, unconditional decision about the question. Include the subject and action."
         if not value or _PROMPT_INJECTION_CUE.search(value):
             continue
         q.conflict_ids = conflicts(value, groups.confirmed)
-        opposite = re.search(r"\b(include|add|enable)\b", value, re.IGNORECASE) and re.search(
-            r"\b(exclude|omit|remove|disable|do not|don't|never)\b", value, re.IGNORECASE
+        polarity = re.sub(
+            r"\b(?:do not|don't|never) (?:include|add|enable)\b",
+            "exclude",
+            value,
+            flags=re.IGNORECASE,
         )
-        incompatible = (
-            len(_page_counts(value)) > 1
-            or len(re.findall(MONEY, value, re.IGNORECASE)) > 1
-            or re.search(r"\byes\b.*\bno\b|\bno\b.*\byes\b", value, re.IGNORECASE)
-        )
+        positive = re.search(r"\b(include|add|enable|yes)\b", polarity, re.IGNORECASE)
+        negative = re.search(r"\b(exclude|omit|remove|disable|no|never)\b", polarity, re.IGNORECASE)
         if (
             q.conflict_ids
-            or incompatible
-            or (
-                opposite
-                and not re.fullmatch(r"(?:no,? )?do not include [^,.!;]+", value, re.IGNORECASE)
-            )
+            or len(_page_counts(value)) > 1
+            or len(amounts(value)) > 1
+            or len(dates(value)) > 1
+            or (positive and negative)
         ):
             q.status = "conflict"
             q.explanation = "Check the answer against existing commitments or opposing instructions before changing scope."
@@ -306,9 +414,9 @@ def resolve(
         q.status = "resolved"
         q.explanation = "Explicit client decision recorded separately from the original request."
         for item, kind in zip(items, kinds):
-            statement = value
+            statement = q.answer.strip().removesuffix(".").strip()
             if kind in ("decision", "constraint") and len(value.split()) <= 3:
-                statement = f"{item.category.capitalize()} — {value}"
+                statement = f"{item.category.capitalize()} — {statement}"
             resolved[item.id] = item.model_copy(
                 update={
                     "text": statement,

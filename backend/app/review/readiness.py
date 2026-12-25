@@ -51,7 +51,12 @@ def assess(groups: RequirementGroups, decisions: list[Decision]) -> Assessment:
         blocker = any(
             re.search(
                 r"\b(?:blocking|blocker|cannot (?:start|proceed)|must resolve|prerequisite)\b",
-                r.text + " " + r.reason,
+                re.sub(
+                    r"\b(?:non[- ]|not (?:a )?|no )(?:blocking|blocker|prerequisite)\b",
+                    "",
+                    r.text + " " + r.reason,
+                    flags=re.IGNORECASE,
+                ),
                 re.IGNORECASE,
             )
             for r in items

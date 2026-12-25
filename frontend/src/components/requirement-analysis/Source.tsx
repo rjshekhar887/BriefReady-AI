@@ -20,11 +20,13 @@ export function validTrace(text: string, item: Requirement, trace: Trace) {
   )
     return false;
   const quote = item.evidence;
-  if (!quote) return trace.status === "missing" && !trace.spans.length;
+  if (!quote) return trace.status === "missing" && trace.occurrences === 0 && !trace.spans.length;
   const first = text.indexOf(quote);
   if (first < 0) return false;
-  if (text.indexOf(quote, first + 1) >= 0)
-    return trace.status === "ambiguous" && trace.occurrences > 1 && !trace.spans.length;
+  let count = 1;
+  for (let i = text.indexOf(quote, first + 1); i >= 0; i = text.indexOf(quote, i + 1)) count++;
+  if (count > 1)
+    return trace.status === "ambiguous" && trace.occurrences === count && !trace.spans.length;
   if (trace.status !== "exact" || trace.occurrences !== 1 || !trace.spans.length) return false;
   const chars = Array.from(text);
   let pos = Array.from(text.slice(0, first)).length;

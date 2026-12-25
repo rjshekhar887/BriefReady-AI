@@ -413,7 +413,27 @@ function validateReview(
       )
     )
       throw invalid;
+    for (const item of current) {
+      const before = original.find((r) => r.id === item.id)!;
+      if (item.category !== before.category) throw invalid;
+      if (!resolved.has(item.id)) {
+        if (item.text !== before.text || item.kind !== before.kind || item.reason !== before.reason)
+          throw invalid;
+        continue;
+      }
+      const answer = decisions.find((q) => q.requirement_ids.includes(item.id))?.answer;
+      const statement = answer?.trim().replace(/\.$/, "").trim();
+      const label = item.category[0].toUpperCase() + item.category.slice(1);
+      if (!statement || (item.text !== statement && item.text !== label + " — " + statement))
+        throw invalid;
+    }
     const ids = new Set(original.map((r) => r.id));
+    const linked = decisions.flatMap((q) => q.requirement_ids);
+    if (
+      new Set(linked).size !== linked.length ||
+      result.questions.length !== decisions.filter((q) => q.status !== "resolved").length
+    )
+      throw invalid;
     if (
       ids.size !== original.length ||
       new Set(decisions.map((q) => q.id)).size !== decisions.length ||
@@ -437,7 +457,13 @@ function validateReview(
             ? q.requirement_ids.every((id) =>
                 result.requirements.confirmed.some((r) => r.id === id),
               )
-            : result.questions.some((item) => item.id === q.id)),
+            : result.questions.some(
+                (item) =>
+                  item.id === q.id &&
+                  item.priority === q.priority &&
+                  item.text === q.text &&
+                  item.requirement_ids.join() === q.requirement_ids.join(),
+              )),
       ) ||
       Object.keys(answers).some((id) => !decisions.some((q) => q.id === id))
     )
@@ -454,14 +480,29 @@ function validateReview(
     )
       throw invalid;
     const { score, blockers, risks } = assessment;
+    const weights = { critical: 16, high: 6, moderate: 3, minor: 1 };
+    // Python round() breaks exact ties toward the nearest even integer.
+    const raw = 2500 / (25 + risks.reduce((sum, risk) => sum + risk.weight, 0));
+    const rounded = Math.round(raw);
+    const expected = original.length ? rounded - (rounded - raw === 0.5 ? rounded % 2 : 0) : null;
     if (
+      score !== expected ||
+      result.questions.some(
+        (q) =>
+          !risks.some(
+            (r) =>
+              r.question_id === q.id &&
+              q.requirement_ids.every((id) => r.requirement_ids.includes(id)),
+          ),
+      ) ||
+      new Set(risks.map((r) => r.question_id)).size !== risks.length ||
       (score !== null && (!Number.isInteger(score) || score < 0 || score > 100)) ||
       blockers !== risks.filter((r) => r.severity === "critical").length ||
       !risks.every(
         (r) =>
           ["critical", "high", "moderate", "minor"].includes(r.severity) &&
           ["open", "conflict"].includes(r.status) &&
-          Number.isInteger(r.weight) &&
+          r.weight === weights[r.severity] &&
           [r.title, r.explanation, r.impact, r.action].every(isNonblank) &&
           isStringArray(r.requirement_ids) &&
           r.requirement_ids.every((id) => ids.has(id)) &&
