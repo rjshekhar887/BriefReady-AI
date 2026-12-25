@@ -11,6 +11,7 @@ from app.core.errors import AppError
 from app.engines.brief.checklist import generate_deliverables
 from app.engines.brief.generator import generate_project_brief
 from app.review.clarifications import Answer, Decision, resolve
+from app.review.readiness import Assessment, assess
 from app.review.evidence import Trace, trace_analysis
 from app.schemas.models import (
     AnalysisResult, BriefResult, ClarificationQuestion, ContractModel, RequirementGroups,
@@ -45,6 +46,7 @@ class Review(BriefResult):
     requirements: RequirementGroups
     decisions: list[Decision]
     traces: list[Trace]
+    assessment: Assessment
 
 
 def regenerate(payload: RegenerateRequest) -> Review:
@@ -66,6 +68,6 @@ def review(base: AnalysisResult, answers: dict[str, str]) -> Review:
     ]
     return Review(
         base=base, signature=sign(base), requirements=groups, traces=trace_analysis(base),
-        decisions=decisions, questions=questions, brief=generate_project_brief(groups),
+        assessment=assess(groups, decisions), decisions=decisions, questions=questions, brief=generate_project_brief(groups),
         deliverables=generate_deliverables(groups),
     )

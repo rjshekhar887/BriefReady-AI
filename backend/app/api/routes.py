@@ -73,6 +73,10 @@ async def ready() -> ReadyResponse:
 async def analyze(payload: AnalyzeRequest, request: Request) -> ProjectResult | JSONResponse:
     # Resolve only after body validation, so invalid input always wins over 503.
     engines = await run_in_threadpool(configured_engines)
+    return await guarded(request, lambda: analyze_project(payload.request_text, engines))
+
+
+async def guarded(request: Request, operation):
     limiter: SlidingWindowRateLimiter = request.app.state.rate_limiter
     allowed, retry_after = limiter.allow(client_identifier(request.scope.get("client")))
     if not allowed:
@@ -93,4 +97,4 @@ async def analyze(payload: AnalyzeRequest, request: Request) -> ProjectResult | 
             headers={"Retry-After": "5"},
         )
     async with semaphore:
-        return await analyze_project(payload.request_text, engines)
+        return await operation()

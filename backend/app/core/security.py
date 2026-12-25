@@ -69,7 +69,7 @@ def _body_too_large_response() -> JSONResponse:
 
 
 class BodySizeLimitMiddleware:
-    """Reject oversized POST /api/v1/analyze payloads before JSON parsing."""
+    """Reject oversized analysis and regeneration payloads before JSON parsing."""
 
     def __init__(self, app: ASGIApp, max_bytes: int, path: str = "/api/v1/analyze"):
         self.app = app
@@ -77,7 +77,7 @@ class BodySizeLimitMiddleware:
         self.path = path
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or scope.get("method") != "POST" or scope.get("path") != self.path:
+        if scope["type"] != "http" or scope.get("method") != "POST" or scope.get("path") not in (self.path, "/api/v2/analyze", "/api/v2/regenerate"):
             await self.app(scope, receive, send)
             return
 

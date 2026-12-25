@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
 from app.api.routes import router
+from app.api.reviews import review_api
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.openapi import canonical_openapi
@@ -65,6 +66,11 @@ def create_app() -> FastAPI:
         )
 
     app.include_router(router)
+    # Separate API and schema so existing v1 clients keep the exact frozen contract.
+    reviews = review_api()
+    reviews.state = app.state
+    reviews.add_exception_handler(AppError, app_error_handler)
+    app.mount("/api/v2", reviews)
     app.openapi = lambda: canonical_openapi(app)
     return app
 
