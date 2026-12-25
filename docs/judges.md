@@ -28,3 +28,11 @@ The captured extraction had two high-priority questions and scores of 68, 81 and
 ## Show a blocker
 
 Analyze “Build a website with 5 pages. The website must have 8 pages.” If both counts are extracted as conflicting, follow the critical risk to the question. Answer “5 pages” and regenerate. Confirm that the original still contains both counts.
+
+## Mobile walkthrough
+
+The local production build used a controlled extraction for these screenshots.
+
+| Trace the request | Review risks | Enter answers |
+| --- | --- | --- |
+| ![Highlighted QR statement](screenshots/trace-390.png) | ![Two risks before regeneration](screenshots/risks-390.png) | ![Pending QR decision](screenshots/answers-390.png) |
