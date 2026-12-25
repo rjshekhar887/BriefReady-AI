@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 from inspect import signature
 import logging
 from time import monotonic
@@ -207,10 +208,20 @@ async def _analyze_with_provider(
                         for r in replacements
                     ):
                         raise ContractValidationError("Repair did not cover rejected evidence")
-                raw = {
-                    group: [r.model_dump(exclude={"id"}) for r in accepted] + raw[group]
-                    for group, accepted in repair.accepted.items()
-                }
+                for group, accepted in repair.accepted.items():
+                    # Some providers echo verified claims under new categories
+                    # even when asked for a patch. Keep the original classification.
+                    def identity(r):
+                        def label(value):
+                            return re.sub(r"^(?:but|yet|while|although) ", "", value.lower()).rstrip(" .")
+                        return (r.kind == "exclusion", label(r.text), label(r.evidence or ""))
+
+                    known = {identity(r) for r in accepted}
+                    raw[group] = [r.model_dump(exclude={"id"}) for r in accepted] + [
+                        r.model_dump()
+                        for r in getattr(patch, group)
+                        if identity(r) not in known
+                    ]
             result = normalize_extraction(raw, request_text)
             validate_analysis(result, request_text)
             return result

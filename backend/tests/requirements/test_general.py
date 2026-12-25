@@ -59,6 +59,10 @@ def test_food():
         item(parts[i], "decision") for i in (5, 7, 8, 13)
     ]
     result = normalize_extraction(d, s)
+    from app.review.clarifications import questions_for
+
+    questions = questions_for(result)
+    assert any(q.text.startswith("Could you specify the discount rules") for q in questions)
     assert len(s) == 1373
     for index in (5, 8):
         scope, details = parts[index].split(", but ")
@@ -85,7 +89,7 @@ async def test_targeted_patch(unrelated):
             if self.calls == 1:
                 return raw(item(first), item("Show prices and addresses", "deliverable", second))
             assert "ONLY corrections" in user
-            return raw(item(first if unrelated else second))
+            return raw(dict(item(first), category="scope"), item(first if unrelated else second))
 
     p = Provider()
     if unrelated:
