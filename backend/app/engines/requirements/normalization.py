@@ -4,9 +4,11 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.core.diagnostics import record
 from app.core.errors import ContractValidationError
 from app.core.validation import validate_analysis
 from app.engines.requirements.evidence import (
+    MissingConflictLabel,
     expand_exclusion_evidence,
     verify_exact_evidence,
     verify_missing_evidence,
@@ -54,26 +56,30 @@ def normalize_extraction(raw: dict, original_request: str) -> AnalysisResult:
     seen: set[tuple[str, str, str, str | None]] = set()
 
     for group_name in ("confirmed", "unclear", "missing"):
-        for item in getattr(parsed, group_name):
+        for index, item in enumerate(getattr(parsed, group_name)):
             evidence = item.evidence
-            if group_name == "missing":
-                verify_missing_evidence(evidence)
-            else:
-                if item.kind == "exclusion":
-                    evidence = expand_exclusion_evidence(original_request, evidence)
-                verify_exact_evidence(original_request, evidence, item.kind)
-                verify_semantic_support(
-                    item.text,
-                    evidence or "",
-                    item.kind,
-                    group_name,
-                    original_request,
-                    item.category,
-                )
+            text = item.text
+            try:
+                if group_name == "missing":
+                    verify_missing_evidence(evidence)
+                else:
+                    if item.kind == "exclusion":
+                        evidence = expand_exclusion_evidence(original_request, evidence)
+                    verify_exact_evidence(original_request, evidence, item.kind)
+                    args = (evidence or "", item.kind, group_name, original_request, item.category)
+                    try:
+                        verify_semantic_support(text, *args)
+                    except MissingConflictLabel:
+                        text = f"Conflict — {text}"
+                        verify_semantic_support(text, *args)
+                        record("conflict_label")
+            except ContractValidationError as exc:
+                exc.field_path = f"{group_name}.{index}"
+                raise
 
             evidence_key = evidence
             duplicate_key = (
-                " ".join(item.text.lower().split()),
+                " ".join(text.lower().split()),
                 item.category,
                 item.kind,
                 evidence_key,
@@ -86,7 +92,7 @@ def normalize_extraction(raw: dict, original_request: str) -> AnalysisResult:
                 id=f"REQ-{next_id:03d}",
                 category=item.category,
                 kind=item.kind,
-                text=item.text,
+                text=text,
                 evidence=evidence,
                 reason=item.reason,
             )

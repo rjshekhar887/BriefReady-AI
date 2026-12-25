@@ -61,6 +61,8 @@ describe("useAnalysis", () => {
     render(<Harness />);
 
     await user.click(screen.getByRole("button", { name: "First request" }));
+    await user.click(screen.getByRole("button", { name: "First request" }));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     await user.click(screen.getByRole("button", { name: "Second request" }));
     expect(await screen.findByText("second")).toBeInTheDocument();
 

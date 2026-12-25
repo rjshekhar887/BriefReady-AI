@@ -527,3 +527,36 @@ describe("BriefReady AI frontend", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+it("retries the exact failed text and disables stale retry after edits", async () => {
+  vi.stubEnv("VITE_API_BASE_URL", "http://localhost:8000");
+  const user = userEvent.setup();
+  const send = vi.fn().mockResolvedValueOnce({
+    ok: true, json: async () => asReview(fixture),
+  }).mockResolvedValue({
+    ok: false, headers: new Headers({"X-Analysis-Calls":"2"}),
+    json: async () => ({error:{code:"INVALID_MODEL_OUTPUT",message:"private provider detail", retryable:true}}),
+  });
+  vi.stubGlobal("fetch",send);
+  render(<App />);
+  const field = screen.getByLabelText("Client project request");
+  fireEvent.change(field,{target:{value:fixture.original_request}});
+  await user.click(screen.getByRole("button",{name:"Analyze request"}));
+  await screen.findByText("Exact original request");
+  const failed = "🎓 Budget ₹2,50,000.\nInclude reports.";
+  fireEvent.change(field,{target:{value:failed}});
+  await user.click(screen.getByRole("button",{name:"Analyze request"}));
+  for(let i=0;i<2;i++){
+    expect(await screen.findByRole("alert")).toHaveTextContent("Automatic recovery was unsuccessful");
+    expect(screen.queryByText(/private provider/)).toBeNull();
+    expect(screen.getByText("Previous successful analysis")).toBeInTheDocument();
+    await user.click(screen.getByRole("button",{name:"Retry"}));
+  }
+  expect(field).toHaveValue(failed);
+  expect(send).toHaveBeenCalledTimes(4);
+  for(const [,options] of send.mock.calls.slice(1)) expect(JSON.parse(options.body).request_text).toBe(failed);
+  fireEvent.change(field,{target:{value:"New scope"}});
+  expect(screen.queryByRole("button",{name:"Retry"})).toBeNull();
+  await user.click(screen.getByRole("button",{name:"Analyze request"}));
+  expect(JSON.parse(send.mock.calls[4][1].body).request_text).toBe("New scope");
+});

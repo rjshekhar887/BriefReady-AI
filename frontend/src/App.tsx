@@ -102,7 +102,7 @@ export default function App() {
       setConfirmAction("retry");
       return;
     }
-    analysis.retry();
+    analysis.retry(input);
   };
 
   const confirmPendingAction = () => {
@@ -115,7 +115,7 @@ export default function App() {
       void analysis.analyze(input);
     } else if (confirmAction === "retry") {
       setConfirmAction(null);
-      analysis.retry();
+      analysis.retry(input);
     } else if (confirmAction === "clear") {
       setInput("");
       setInputError(null);
@@ -164,7 +164,7 @@ export default function App() {
             </div>
           </div>
           {generatedResult && draft && (
-            <CopyButton text={completeOutput} label="Copy complete review" />
+            <CopyButton text={completeOutput} label={stale || analysis.status !== "success" ? "Copy previous review" : "Copy complete review"} />
           )}
         </div>
       </header>
@@ -192,18 +192,28 @@ export default function App() {
             className="mt-5 flex items-center gap-3 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm font-medium text-indigo-800"
           >
             <LoaderCircle className="h-5 w-5 animate-spin" aria-hidden="true" />
-            Analyzing the request and validating the source evidence…
+            {analysis.extended
+              ? "Still analyzing. The server automatically retries recoverable issues. Keep this page open."
+              : "Analyzing the request and validating the source evidence…"}
           </div>
         )}
 
-        {analysis.status === "error" && analysis.error && (
+        {analysis.status === "success" && !stale && analysis.calls > 1 && (
+          <p role="status" className="mt-4 text-sm text-emerald-800">
+            Analysis verified after automatic recovery ({analysis.calls} attempts).
+          </p>
+        )}
+        {analysis.status === "error" && input === analysis.attempted && analysis.error && (
           <div
             role="alert"
             className="mt-5 flex flex-col gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900 sm:flex-row sm:items-center sm:justify-between"
           >
             <div className="flex items-start gap-2">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>{analysis.error.message}</span>
+              <span className="break-words">
+                {analysis.calls > 1 && "Automatic recovery was unsuccessful. "}
+                {analysis.error.message}
+              </span>
             </div>
             {analysis.error.retryable && (
               <button
@@ -222,7 +232,11 @@ export default function App() {
           <section className="mt-8" aria-labelledby="workspace-heading">
             <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
               <div>
-                <p className="text-sm font-semibold text-indigo-700">Analysis workspace</p>
+                <p className="text-sm font-semibold text-indigo-700">
+                  {stale || analysis.status !== "success"
+                    ? "Previous successful analysis"
+                    : "Analysis workspace"}
+                </p>
                 <h2 id="workspace-heading" className="mt-1 text-2xl font-bold text-ink">
                   Review your project scope
                 </h2>
