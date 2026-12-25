@@ -109,3 +109,28 @@ def test_resource_condition_is_local():
     assert len(normalize_extraction(raw(item(budget), item(date)), s).requirements.confirmed) == 2
     with pytest.raises(ContractValidationError):
         normalize_extraction(raw(item("reports", "deliverable", feature)), s)
+
+
+@pytest.mark.asyncio
+async def test_missing_item_patch_can_retain_label_without_unrelated_quote():
+    from app.engines.requirements.provider import _gemini_format
+
+    schemas = _gemini_format()["json_schema"]["schema"]["properties"]
+    assert "evidence" not in schemas["missing"]["items"]["properties"]
+    assert schemas["unclear"]["items"]["properties"]["evidence"] == {"type": "string"}
+    source = "Build a directory."
+    gap = dict(item("Hosting platform", "decision", source), category="deployment")
+
+    class Provider:
+        calls = 0
+
+        async def extract_json(self, system, user, **kw):
+            self.calls += 1
+            if self.calls == 1:
+                return {**raw(item(source)), "missing": [gap]}
+            assert "Hosting platform" in user
+            return {**raw(), "missing": [{k: v for k, v in gap.items() if k != "evidence"}]}
+
+    result = await _analyze_with_provider(source, Provider())
+    assert result.requirements.confirmed[0].text == source
+    assert result.requirements.missing[0].evidence is None

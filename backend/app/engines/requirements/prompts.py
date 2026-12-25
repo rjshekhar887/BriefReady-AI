@@ -30,7 +30,7 @@ A calendar date containing a month name is not a tentative feature. Separate the
 Return JSON only with exactly these top-level keys:
 {"confirmed":[...],"unclear":[...],"missing":[...]}
 
-Each item has exactly these keys:
+Each item has these keys (when the structured schema omits evidence for missing items, omit that field there and only there):
 {"category":"...","kind":"...","text":"...","evidence":"... or null","reason":"..."}
 
 Do not include ids, original_request, markdown, comments or any other keys.
