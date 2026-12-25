@@ -1,0 +1,12 @@
+education|Publish a searchable course directory.|The academy will supply lesson descriptions.|?We might add tutoring if funding permits.|!Do not include exams.
+healthcare|Deliver by May 21, 2028.|Build a clinic booking system.|Patients must cancel appointments.|!Do not include billing.
+commerce|Create a marketplace for ceramics.|Show product photos.|+Include gift wrapping. However, do not include gift wrapping.|!Do not include auctions.
+delivery|Show drivers their assigned stops.|We require route planning, but the routing provider has not been decided.|!Do not include tips.
+banking|Create a loan comparison tool.|Show monthly repayments.|?We may add refinancing later.|Our budget is €40,000.
+logistics|Build a warehouse console.|Barcode scanning is required, but the scanner model is undecided.|!Do not include payroll.
+travel|List hotels in Zürich.|Show train schedules.|Show train schedules.|!Do not include car rentals.
+hr|Develop a leave planner.|Supervisors must approve requests.|?We might add absence forecasts.|Deliver by May 4, 2028.
+inventory|Store product quantities.|Stock alerts are mandatory, yet the thresholds remain open.|!Do not include payments.
+property|Create a rental portal.|Include online tours.|!Do not include online payments.|The agency will provide photographs.
+events|Build a festival schedule.|+Include seat reservations. However, do not include seat reservations.|Support English and Tamil.
+saas|Build a subscription dashboard.|Export invoices as CSV.|?We might support coupons if funds permit.|!Do not include chat.

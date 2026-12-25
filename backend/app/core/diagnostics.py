@@ -20,6 +20,11 @@ class AnalysisTrace:
 _current: ContextVar[AnalysisTrace | None] = ContextVar("analysis_trace", default=None)
 
 
+def trace_id() -> str:
+    trace = _current.get()
+    return trace.request_id if trace else "-"
+
+
 def count_call() -> None:
     if trace := _current.get():
         trace.calls += 1
