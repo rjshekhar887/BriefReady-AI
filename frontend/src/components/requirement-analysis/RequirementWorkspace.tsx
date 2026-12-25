@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { Source, type Trace } from "./Source";
 import {
   CheckCircle2,
   CircleHelp,
@@ -34,19 +36,31 @@ const GROUP_META = {
   },
 } as const;
 
+interface Selection {
+  selected?: string;
+  select: (id: string) => void;
+}
+
 function RequirementCard({
+  selection,
   requirement,
   group,
 }: {
+  selection: Selection;
   requirement: Requirement;
   group: GroupKey;
 }) {
   const meta = GROUP_META[group];
   return (
-    <article className="rounded-xl border border-slate-200 bg-white p-4">
+    <article className={`rounded-xl border bg-white p-4 [overflow-wrap:anywhere] ${selection.selected === requirement.id ? "border-indigo-600 ring-2 ring-indigo-100" : "border-slate-200"}`}>
+      <button id={"trace-" + requirement.id} aria-pressed={selection.selected === requirement.id}
+        onClick={() => selection.select(requirement.id)}
+        className="mb-2 block w-full rounded-lg py-2 text-left text-sm font-semibold text-indigo-700 hover:bg-indigo-50">
+        {selection.selected === requirement.id ? "Selected" : "Trace source"} · {requirement.id}
+      </button>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-bold uppercase tracking-wide text-slate-500">
               {requirement.id}
             </span>
@@ -93,10 +107,12 @@ function RequirementCard({
 }
 
 function RequirementGroup({
+  selection,
   group,
   items,
 }: {
   group: GroupKey;
+  selection: Selection;
   items: Requirement[];
 }) {
   const meta = GROUP_META[group];
@@ -121,6 +137,7 @@ function RequirementGroup({
         <div className="space-y-3">
           {items.map((requirement) => (
             <RequirementCard
+              selection={selection}
               key={requirement.id}
               requirement={requirement}
               group={group}
@@ -132,7 +149,12 @@ function RequirementGroup({
   );
 }
 
-export function RequirementWorkspace({ result }: { result: ProjectResult }) {
+export function RequirementWorkspace({ result, traces = [], initial }: {
+  result: ProjectResult; traces?: Trace[]; initial?: string;
+}) {
+  const [selected, select] = useState(initial);
+  const item = Object.values(result.requirements).flat().find((r: Requirement) => r.id === selected);
+
   const counts = {
     confirmed: result.requirements.confirmed.length,
     unclear: result.requirements.unclear.length,
@@ -142,15 +164,8 @@ export function RequirementWorkspace({ result }: { result: ProjectResult }) {
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,0.78fr)_minmax(0,1.22fr)]">
       <aside className="min-w-0 lg:sticky lg:top-6 lg:self-start">
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <div className="flex items-center gap-2 text-sm font-semibold text-slate-700">
-            <FileText className="h-4 w-4" aria-hidden="true" />
-            Exact original request
-          </div>
-          <pre className="mt-4 whitespace-pre-wrap break-words font-sans text-sm leading-7 text-slate-800">
-            {result.original_request}
-          </pre>
-        </div>
+        <Source key={selected} text={result.original_request} item={item}
+          trace={traces.find(t => t.requirement_id === selected)} />
         <div className="mt-4 grid grid-cols-3 gap-2">
           {(["confirmed", "unclear", "missing"] as const).map((key) => (
             <div
@@ -167,6 +182,7 @@ export function RequirementWorkspace({ result }: { result: ProjectResult }) {
       <div className="min-w-0 space-y-8">
         {(["confirmed", "unclear", "missing"] as const).map((group) => (
           <RequirementGroup
+            selection={{ selected, select }}
             key={group}
             group={group}
             items={result.requirements[group]}
