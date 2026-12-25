@@ -139,8 +139,33 @@ async def test_missing_item_patch_can_retain_label_without_unrelated_quote():
 def test_deadline_does_not_answer_unrelated_duration():
     source = "Deliver by March 1, 2028."
     data = raw(dict(item(source, "constraint"), category="timeline"))
-    data["missing"] = [dict(item("Backup retention period", "decision"), category="timeline", evidence=None)]
+    data["missing"] = [
+        dict(item("Backup retention period", "decision"), category="timeline", evidence=None)
+    ]
     result = normalize_extraction(data, source)
     questions = generate_clarification_questions(result)
     assert len(questions) == 1
     assert "retention period" in questions[0].text
+
+
+def test_omitted_standalone_exclusion_is_preserved_without_deciding_disputes():
+    feature = "Publish a calendar."
+    for end, count in [
+        ("Do not include surveys.", 1),
+        ("Include surveys. Do not include surveys.", 0),
+        ("Do not include surveys unless approved.", 0),
+    ]:
+        g = normalize_extraction(raw(item(feature)), feature + " " + end).requirements
+        assert len([i for i in g.confirmed if i.kind == "exclusion"]) == count
+
+
+def test_quoted_exclusion_in_missing_is_reconciled_only_with_verified_scope():
+    source = "Show distances. Do not include directions."
+    exclusion = item("Do not include directions.", "exclusion")
+    data = raw(item("Show distances."))
+    data["missing"] = [dict(exclusion, evidence=None)]
+    result = normalize_extraction(data, source)
+    assert not result.requirements.missing
+    assert result.requirements.confirmed[-1].evidence == exclusion["text"]
+    with pytest.raises(ContractValidationError):
+        normalize_extraction(data, "Show distances.")
