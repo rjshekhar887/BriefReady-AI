@@ -117,10 +117,66 @@ def question_groups(base: AnalysisResult):
             )
 
 
+def _detail_prompt(label: str, subjects: set[str]) -> str | None:
+    """Keep the signed extraction intact and ask only for outstanding settings."""
+    match = re.fullmatch(
+        r"(.+?) (?:(?:is|are) undecided|remains? open|needs? confirmation|"
+        r"(?:has|have) not (?:yet )?been (?:decided|defined|finalized))\.?",
+        label.strip(),
+        re.IGNORECASE,
+    )
+    if not match or not re.search(
+        r"\b(?:rules|limits|settings|details|criteria|formats|thresholds|requirements|"
+        r"responsibilities|hours|period|model|provider)\b",
+        match[1],
+        re.IGNORECASE,
+    ):
+        return None
+
+    # Only subtract whole labels asked by a separate question. Shared words
+    # (support hours vs. support period) do not establish equivalence.
+    subject = match[1]
+    parts = re.split(r",\s+(?:and\s+)?|\s+and\s+", subject, flags=re.IGNORECASE)
+    remaining = [p for p in parts if p.casefold() not in subjects]
+    if 0 < len(remaining) < len(parts):
+        subject = " and ".join(remaining)
+    if re.fullmatch(r"(?:the )?hosting (?:platform|provider)", subject, re.IGNORECASE):
+        return "Which hosting platform should we use?"
+    subject = re.sub(r"^The ", "the ", subject)
+    return f"Could you specify {subject}?"
+
+
+def _tentative_prompt(item: Requirement) -> str | None:
+    # Preserve the client's timing and funding qualifiers in the question.
+    label = item.text.strip().removesuffix(".")
+    budget = re.fullmatch(
+        r"([\w -]+) (?:may|might) be added depending on ((?:the |our )?(?:remaining )?budget)",
+        label,
+        re.IGNORECASE,
+    )
+    if budget:
+        return f"Should we add {budget[1]} if {budget[2]} allows?"
+    if item.category not in {"scope", "functionality"}:
+        return None
+    clause = re.fullmatch(
+        r"we (?:might|may) ((?:add|include|introduce|support) [^.!?]+)",
+        (item.evidence or "").strip().removesuffix("."),
+        re.IGNORECASE,
+    )
+    if clause and label.casefold() in (clause[0].casefold(), clause[1].casefold()):
+        return f"Should we {clause[1]}?"
+    considering = re.fullmatch(r"we are considering ([\w -]+)", label, re.IGNORECASE)
+    if considering:
+        return f"Should we include {considering[1]} in the initial release?"
+    return None
+
+
 def questions_for(base: AnalysisResult) -> list[Decision]:
     items = {r.id: r for r in base.requirements.unclear + base.requirements.missing}
     decisions = []
-    for q in question_groups(base):
+    groups = list(question_groups(base))
+    subjects = {items[q.requirement_ids[0]].text.strip().rstrip(".").casefold() for q in groups}
+    for q in groups:
         item = items[q.requirement_ids[0]]
         text = q.text
         # A reason like "no provider specified" can look like an ownership
@@ -140,16 +196,8 @@ def questions_for(base: AnalysisResult) -> list[Decision]:
         ):
             text = f"Should we include {feature_subject(item.text)} in the initial release?"
         # Ask for the unsettled settings instead of re-opening confirmed scope.
-        open_details = re.fullmatch(
-            r"(.+?) (?:are undecided|remain open|have not (?:yet )?been (?:decided|defined|finalized))\.?",
-            item.text.strip(), re.IGNORECASE,
-        )
-        if (
-            open_details and not _is_conflict(item)
-            and re.search(r"\b(?:rules|limits|settings|details|criteria|formats|thresholds|requirements|responsibilities|hours|period)\b",
-                          open_details.group(1), re.IGNORECASE)
-        ):
-            text = f"Could you specify {open_details.group(1)}?"
+        if not _is_conflict(item):
+            text = _detail_prompt(item.text, subjects) or _tentative_prompt(item) or text
         decisions.append(Decision(**{**q.model_dump(), "text": text}))
     return decisions
 
