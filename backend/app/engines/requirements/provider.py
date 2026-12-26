@@ -1,6 +1,8 @@
 """Asynchronous OpenAI-compatible LLM provider adapter."""
 
 import json
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import logging
 from time import monotonic
 from typing import Any, Protocol, get_args
@@ -11,6 +13,7 @@ from app.schemas.models import Category, Kind
 import httpx
 
 from app.core.config import Settings, get_settings
+from app.core.diagnostics import trace_id
 from app.core.errors import AppError, ProviderError
 
 logger = logging.getLogger(__name__)
@@ -67,7 +70,24 @@ class ProviderAuthenticationError(ProviderError):
     """Provider credentials were rejected; do not retry the request."""
 
 
-class ProviderRateLimitError(ProviderError):
+class TemporaryHTTPError(ProviderError):
+    def __init__(self, response: httpx.Response, code="PROVIDER_UNAVAILABLE"):
+        super().__init__(code)
+        self.status = response.status_code
+        self.retry_after = _retry_after(response.headers.get("Retry-After", "").strip())
+
+
+def _retry_after(value: str) -> float:
+    if value.isascii() and value.isdigit():
+        return float(value)
+    try:
+        target = parsedate_to_datetime(value)
+        return max(0.0, (target - datetime.now(timezone.utc)).total_seconds())
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+
+
+class ProviderRateLimitError(TemporaryHTTPError):
     """Provider rate limit reached; do not retry immediately."""
 
 
@@ -160,6 +180,10 @@ class OpenAICompatibleProvider:
             raise ProviderError("PROVIDER_UNAVAILABLE") from exc
 
         elapsed_ms = (monotonic() - started) * 1000
+        logging.getLogger("uvicorn.error").info(
+            "provider_response request_id=%s provider=%s status=%d duration_ms=%.1f",
+            trace_id(), "gemini" if gemini else "compatible", response.status_code, elapsed_ms,
+        )
         if response.status_code == 408 or response.status_code == 504:
             logger.warning(
                 "provider_http_error model=%s status=%d duration_ms=%.1f",
@@ -167,7 +191,7 @@ class OpenAICompatibleProvider:
                 response.status_code,
                 elapsed_ms,
             )
-            raise ProviderError("PROVIDER_TIMEOUT")
+            raise TemporaryHTTPError(response, "PROVIDER_TIMEOUT")
         if response.status_code == 429:
             logger.warning(
                 "provider_http_error model=%s status=%d duration_ms=%.1f",
@@ -175,7 +199,7 @@ class OpenAICompatibleProvider:
                 response.status_code,
                 elapsed_ms,
             )
-            raise ProviderRateLimitError("PROVIDER_UNAVAILABLE")
+            raise ProviderRateLimitError(response)
         if response.status_code in (401, 403):
             logger.warning(
                 "provider_http_error model=%s status=%d duration_ms=%.1f",
@@ -215,7 +239,7 @@ class OpenAICompatibleProvider:
                 response.status_code,
                 elapsed_ms,
             )
-            raise ProviderError("PROVIDER_UNAVAILABLE")
+            raise TemporaryHTTPError(response)
         if not 200 <= response.status_code < 300:
             logger.warning(
                 "provider_http_error model=%s status=%d duration_ms=%.1f",

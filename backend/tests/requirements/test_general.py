@@ -182,3 +182,21 @@ def test_only_verbatim_uncertainty_survives_bad_paraphrase():
     assert not result.requirements.confirmed
     with pytest.raises(ContractValidationError):
         normalize_extraction(dict(raw(), unclear=[item("Insurance", "decision", quote)]), quote)
+
+
+@pytest.mark.parametrize("reverse", [True, False])
+def test_fallback_echoes_do_not_double_count_the_same_decision(reverse):
+    pair = "We require stock alerts, but the alert thresholds remain open."
+    dispute = "Include gift wrapping. However, do not include gift wrapping."
+    data = raw()
+    data["unclear"] = [
+        item("Alert thresholds for stock alerts need confirmation", "decision", pair),
+        item("Conflict — " + dispute, "decision", dispute),
+        dict(item("Conflict — Include gift wrapping", "decision", dispute), category="technical"),
+    ]
+    if reverse:
+        data["unclear"].reverse()
+    result = normalize_extraction(data, pair + " " + dispute)
+    assert {r.text for r in result.requirements.unclear} == {
+        "the alert thresholds remain open", "Conflict — " + dispute
+    }

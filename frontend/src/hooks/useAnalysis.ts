@@ -5,7 +5,7 @@ import type { ProjectResult } from "../types/contracts";
 export type AnalysisStatus = "idle" | "loading" | "success" | "error";
 
 export function useAnalysis<T extends ProjectResult = ProjectResult>(
-  send: (text: string, signal: AbortSignal, onCalls: (count: number) => void) => Promise<T> = (
+  send: (text: string, signal: AbortSignal, onCalls: (count: number) => void, connecting: (active: boolean) => void) => Promise<T> = (
     text,
     signal,
   ) => analyzeRequest(text, signal) as Promise<T>,
@@ -14,6 +14,7 @@ export function useAnalysis<T extends ProjectResult = ProjectResult>(
   const [result, setResult] = useState<T | null>(null);
   const [analyzedRequest, setAnalyzedRequest] = useState("");
   const [error, setError] = useState<ApiError | null>(null);
+  const [connecting, setConnecting] = useState(false);
   const [extended, setExtended] = useState(false);
   const [calls, setCalls] = useState(0);
   const controllerRef = useRef<AbortController | null>(null);
@@ -29,6 +30,7 @@ export function useAnalysis<T extends ProjectResult = ProjectResult>(
       const sequence = ++sequenceRef.current;
       lastRequestRef.current = requestText;
 
+      setConnecting(false);
       setExtended(false);
       setCalls(0);
       const timer = window.setTimeout(() => {
@@ -40,6 +42,8 @@ export function useAnalysis<T extends ProjectResult = ProjectResult>(
       try {
         const response = await send(requestText, controller.signal, (count) => {
           if (sequence === sequenceRef.current) setCalls(count);
+        }, (active) => {
+          if (sequence === sequenceRef.current) setConnecting(active);
         });
         if (sequence !== sequenceRef.current || controller.signal.aborted) {
           return;
@@ -92,6 +96,7 @@ export function useAnalysis<T extends ProjectResult = ProjectResult>(
     error,
     analyze,
     retry,
+    connecting,
     extended,
     calls,
     attempted: lastRequestRef.current,

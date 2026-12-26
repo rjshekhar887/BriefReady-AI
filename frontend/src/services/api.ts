@@ -309,6 +309,7 @@ async function post(
   timeoutMs?: number,
   onCalls?: (count: number) => void,
 ) {
+  if (externalSignal?.aborted) throw new DOMException("Request aborted", "AbortError");
   const baseUrl = getApiBaseUrl();
   const effectiveTimeoutMs = timeoutMs ?? getApiTimeoutMs();
   const controller = new AbortController();
@@ -331,10 +332,17 @@ async function post(
 
     const calls = Number(response.headers?.get("X-Analysis-Calls"));
     if (calls > 0 && Number.isInteger(calls)) onCalls?.(calls);
+    const id = response.headers?.get("X-Request-ID");
+    const reference = id && /^[a-f0-9]{24}$/.test(id) ? " Reference " + id : "";
+    const unavailable =
+      "The analysis service is temporarily unavailable. Your request has been preserved. Please try again shortly.";
+    const serviceFailure = path === "/api/v2/analyze" &&
+      [429, 502, 503, 504].includes(response.status);
     let payload: unknown;
     try {
       payload = await response.json();
     } catch {
+      if (serviceFailure) throw new ApiError("PROVIDER_UNAVAILABLE", unavailable + reference, true);
       throw new ApiError("INVALID_MODEL_OUTPUT", "The server returned an invalid response.", true);
     }
 
@@ -346,15 +354,13 @@ async function post(
             INVALID_MODEL_OUTPUT:
               "We couldn’t verify the analysis against your request. Retry, or clarify any conflicting instructions.",
             PROVIDER_TIMEOUT: "The analysis timed out. Your request is saved here. Please retry.",
-            PROVIDER_UNAVAILABLE:
-              "The analysis service is busy or unavailable. Wait a moment before retrying.",
+            PROVIDER_UNAVAILABLE: unavailable,
           };
-          const id = response.headers?.get("X-Request-ID");
-          const reference = id && /^[a-f0-9]{24}$/.test(id) ? " Reference " + id : "";
           throw new ApiError(code, (guidance[code] ?? message) + reference, retryable);
         }
         throw new ApiError(code, message, retryable);
       }
+      if (serviceFailure) throw new ApiError("PROVIDER_UNAVAILABLE", unavailable + reference, true);
       throw new ApiError("INTERNAL_ERROR", "The server returned an unexpected error.", false);
     }
 
@@ -364,10 +370,10 @@ async function post(
       throw new DOMException("Request aborted", "AbortError");
     }
     if (timedOut) {
-      throw new ApiError("PROVIDER_TIMEOUT", "The analysis took too long. Please try again.", true);
+      throw new ApiError("PROVIDER_TIMEOUT", "The analysis took too long. Your request is still here. Please try again.", true);
     }
     if (error instanceof ApiError) throw error;
-    throw new ApiError("PROVIDER_UNAVAILABLE", "The analysis service could not be reached.", true);
+    throw new ApiError("PROVIDER_UNAVAILABLE", "The analysis service could not be reached. Your request is still here. Please try again.", true);
   } finally {
     window.clearTimeout(timeout);
     externalSignal?.removeEventListener("abort", abortFromCaller);
@@ -538,11 +544,62 @@ function validateReview(
   }
 }
 
+// Only on explicit submission. A sleeping Render instance may reject the
+// CORS preflight before the application can answer. Never replay the POST.
+async function waitForRender(base: string, signal?: AbortSignal) {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (signal?.aborted) throw new DOMException("Request aborted", "AbortError");
+  signal?.addEventListener("abort", abort);
+  const timer = window.setTimeout(abort, 55000);
+  try {
+    for (let attempt = 0; attempt < 5 && !controller.signal.aborted; attempt++) {
+      try {
+        const response = await fetch(base + "/ready", {
+          headers: { Accept: "application/json" },
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (response.ok && (await response.json()).status === "ready") return;
+        if (response.status < 500 || response.headers.get("Retry-After")) break;
+      } catch {
+        // Some startup responses lack CORS headers or contain a hosting page.
+      }
+      if (attempt === 4 || controller.signal.aborted) break;
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          window.clearTimeout(delay);
+          controller.signal.removeEventListener("abort", done);
+          resolve();
+        };
+        const delay = window.setTimeout(done, 3000 * 2 ** attempt);
+        controller.signal.addEventListener("abort", done);
+      });
+    }
+    if (signal?.aborted) throw new DOMException("Request aborted", "AbortError");
+    throw new ApiError("PROVIDER_UNAVAILABLE",
+      "Could not connect to the analysis service. Your request has been preserved. Please retry shortly.", true);
+  } finally {
+    window.clearTimeout(timer);
+    signal?.removeEventListener("abort", abort);
+  }
+}
+
 export async function analyzeReview(
   text: string,
   signal?: AbortSignal,
   onCalls?: (count: number) => void,
+  connecting?: (active: boolean) => void,
 ) {
+  const base = getApiBaseUrl();
+  if (/^https:\/\/[a-z0-9-]+\.onrender\.com$/i.test(base)) {
+    connecting?.(true);
+    try {
+      await waitForRender(base, signal);
+    } finally {
+      connecting?.(false);
+    }
+  }
   return validateReview(
     await post(
       "/api/v2/analyze",
