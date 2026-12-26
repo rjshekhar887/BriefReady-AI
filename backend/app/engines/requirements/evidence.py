@@ -8,7 +8,7 @@ from app.core.errors import ContractValidationError
 
 _TOKEN_PATTERN = re.compile(r"[a-z0-9]+(?:'[a-z]+)?", re.IGNORECASE)
 _CLAUSE_BOUNDARY = re.compile(
-    r",\s+(?=with (?:a )?(?:possible |potential )?additional\b)|[.!?;]+|\b(?:but|however|yet|although|whereas|while)\b",
+    r"\s+(?=with (?:a )?(?:possible|potential) additional\s+[€$£₹0-9])|,\s+(?=with (?:a )?(?:possible |potential )?additional\b)|[.!?;]+|\b(?:but|however|yet|although|whereas|while)\b",
     re.IGNORECASE,
 )
 _NUMBER_WORDS = {
