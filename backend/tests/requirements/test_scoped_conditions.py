@@ -96,3 +96,17 @@ def test_mixed_commitments():
     for scope, detail in spans:
         assert scope in [r.evidence for r in groups.confirmed]
         assert detail in [r.evidence for r in groups.unclear]
+
+
+@pytest.mark.parametrize("base,join,option", [
+    ("Our initial budget is ₹12,00,000", ", with ", "a possible additional ₹3,00,000 subject to management approval"),
+    ("Initial budget is €85,000", " with ", "a possible additional €10,000 subject to board approval"),
+])
+def test_full_quote_funding(base, join, option):
+    source = base + join + option + "."
+    for label in [base, source]:
+        raw = dict(confirmed=[dict(text=label, evidence=source, category="budget",
+                                   kind="constraint", reason="Budget")], unclear=[], missing=[])
+        groups = normalize_extraction(raw, source).requirements
+        assert [r.evidence for r in groups.confirmed] == [base]
+        assert [r.evidence for r in groups.unclear] == [option]

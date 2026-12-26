@@ -83,6 +83,13 @@ def _separate_requested_features(parsed: RawRequirementGroups, source: str) -> N
             ):
                 item.text = item.evidence = details
                 item.reason = "Details explicitly undecided."
+        for item in parsed.unclear:
+            if (
+                item.text.rstrip(".") == details
+                and item.evidence in (sentence, sentence + ".")
+                and item.evidence in source
+            ):
+                item.evidence = details
         atoms = ((scope, "confirmed", "deliverable"), (details, "unclear", "decision"))
         # Split whole-sentence labels without altering any other claim.
         for name in ("confirmed", "unclear"):
@@ -101,9 +108,9 @@ def _separate_requested_features(parsed: RawRequirementGroups, source: str) -> N
             items = getattr(parsed, group)
             if any(
                 item.evidence
-                and (span in item.evidence or item.evidence in span)
+                and (span in item.evidence or item.evidence.rstrip(".") in span)
                 and item.kind != "exclusion"
-                and item.text.lower().strip(".") in span.lower()
+                and item.text.lower().rstrip(".") in span.lower()
                 for item in items
             ):
                 continue
@@ -205,8 +212,43 @@ def _remove_echoes(decisions: list[Requirement]) -> None:
         record("duplicate_decision")
 
 
+_FUNDING = re.compile(
+    r"(?:^|(?<=[.!?])\s+)(?P<base>(?:our |the )?(?:initial |base )?budget is "
+    r"(?P<amount>[₹£€$]\d+(?:,\d+)*)),? with (?P<option>(?:a )?(?:possible|potential) "
+    r"additional [₹£€$]\d+(?:,\d+)* subject to [\w -]{1,60}approval)\.(?=\s|$)",
+    re.I,
+)
+
+
+def _split_funding(parsed: RawRequirementGroups, source: str) -> None:
+    """Separate a quoted base amount from a separately contingent increase."""
+    for match in _FUNDING.finditer(source):
+        base, option = match["base"], match["option"]
+        sentence = match[0].strip().rstrip(".")
+        for item in parsed.confirmed:
+            if (
+                item.kind != "constraint" or not item.evidence or item.evidence not in source
+                or item.evidence.rstrip(".") != sentence
+            ):
+                continue
+            label = item.text.rstrip(".")
+            if label == sentence or (match["amount"] in label and label in base):
+                item.text = item.evidence = base
+                item.reason = "Explicit base budget."
+                if not any(
+                    r.evidence and option in r.evidence and r.evidence in source
+                    for r in parsed.unclear
+                ):
+                    parsed.unclear.append(RawRequirement(
+                        category="budget", kind="decision", text=option, evidence=option,
+                        reason="Additional funding requires approval.",
+                    ))
+                record("split_details")
+
+
 def normalize_extraction(raw: dict, original_request: str) -> AnalysisResult:
     parsed = RawRequirementGroups.model_validate(raw)
+    _split_funding(parsed, original_request)
     _separate_requested_features(parsed, original_request)
     _retain_unopposed_exclusions(parsed, original_request)
 
