@@ -192,9 +192,11 @@ export default function App() {
             className="mt-5 flex items-center gap-3 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm font-medium text-indigo-800"
           >
             <LoaderCircle className="h-5 w-5 animate-spin" aria-hidden="true" />
-            {analysis.extended
-              ? "Still analyzing. The server automatically retries recoverable issues. Keep this page open."
-              : "Analyzing the request and validating the source evidence…"}
+            {analysis.connecting
+              ? "Connecting to the analysis service… Startup can take up to a minute."
+              : analysis.extended
+              ? "Still waiting for the service. Startup or automatic recovery can take a moment. Keep this page open."
+              : "Analyzing the request… Waiting for a verified brief."}
           </div>
         )}
 

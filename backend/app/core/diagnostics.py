@@ -7,11 +7,13 @@ from dataclasses import dataclass, field
 from time import monotonic
 
 from starlette.datastructures import MutableHeaders
+from starlette.requests import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 
 @dataclass
 class AnalysisTrace:
+    request: Request | None = None
     calls: int = 0
     events: list[str] = field(default_factory=list)
     request_id: str = field(default_factory=lambda: secrets.token_hex(12))
@@ -23,6 +25,12 @@ _current: ContextVar[AnalysisTrace | None] = ContextVar("analysis_trace", defaul
 def trace_id() -> str:
     trace = _current.get()
     return trace.request_id if trace else "-"
+
+
+async def disconnected() -> bool:
+    # The request body has already been consumed before the provider runs.
+    trace = _current.get()
+    return bool(trace and trace.request and await trace.request.is_disconnected())
 
 
 def count_call() -> None:
@@ -49,7 +57,7 @@ class AnalysisDiagnostics:
             return
 
         start = monotonic()
-        trace = AnalysisTrace()
+        trace = AnalysisTrace(request=Request(scope, receive))
         token = _current.set(trace)
 
         async def respond(message: Message) -> None:
