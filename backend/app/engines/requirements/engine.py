@@ -1,6 +1,7 @@
 """Public evidence-grounded requirement analysis engine."""
 
 import asyncio
+from random import uniform
 import json
 import re
 from inspect import signature
@@ -9,7 +10,7 @@ from time import monotonic
 
 from pydantic import ValidationError
 
-from app.core.diagnostics import count_call, record, trace_id
+from app.core.diagnostics import count_call, disconnected, record, trace_id
 from app.core.errors import AppError, ContractValidationError, ProviderError
 from app.core.config import get_settings
 from app.core.validation import validate_analysis
@@ -32,6 +33,7 @@ from app.engines.requirements.provider import (
     ProviderNonRetryableError,
     ProviderRateLimitError,
     ProviderRequestRejected,
+    TemporaryHTTPError,
     TruncatedOutput,
     StructuredOutputUnsupported,
 )
@@ -146,6 +148,11 @@ async def _analyze_with_provider(
     )
     deadline = monotonic() + timeout_seconds if timeout_seconds is not None else None
 
+    # Prior one-call p95 was 9.24s, max 16.24s. At 60s reserve two
+    # seconds for local processing and give the first two calls up to 20s each.
+    if deadline is not None:
+        deadline -= min(2.0, timeout_seconds * 0.05)
+    primary_stalled = False
     repair = None
     compatibility_mode = False
     retry_reason = ""
@@ -159,22 +166,23 @@ async def _analyze_with_provider(
         return deadline is None or deadline - monotonic() > _MIN_REMAINING_SECONDS_FOR_RETRY
 
     for attempt in range(_MAX_PROVIDER_CALLS):
+        if attempt and await disconnected():
+            record("client_disconnected")
+            raise ProviderError("PROVIDER_UNAVAILABLE")
         remaining: float | None = None
         if deadline is not None:
             remaining = deadline - monotonic()
             if remaining <= 0:
                 raise ProviderError("PROVIDER_TIMEOUT")
 
-        # Reserve enough of the shared deadline for one stalled-call recovery
-        # and leave a small margin for validation and assembly.
-        if remaining is not None and timeout_seconds is not None and timeout_seconds >= 2:
-            remaining = min(timeout_seconds * 0.55, max(0.01, remaining - 0.25))
+        if remaining is not None:
+            remaining = min(remaining, 20.0, timeout_seconds * 0.5)
 
         if attempt == 0:
             user_prompt = build_extraction_user_prompt(request_text)
         elif retry_reason == "compatibility":
             user_prompt = build_compatibility_user_prompt(request_text)
-        elif retry_reason == "provider" and repair is None:
+        elif retry_reason == "provider" and validation_feedback is None:
             user_prompt = build_extraction_user_prompt(request_text)
         else:
             user_prompt = build_repair_user_prompt_with_feedback(
@@ -186,14 +194,31 @@ async def _analyze_with_provider(
 
         try:
             count_call()
-            raw = await _invoke_provider(
-                provider,
-                SYSTEM_PROMPT,
-                user_prompt,
-                structured_output=not compatibility_mode,
-                model=active_model,
-                timeout_seconds=remaining,
-            )
+            started = monotonic()
+            outcome = "cancelled"
+            try:
+                raw = await _invoke_provider(
+                    provider,
+                    SYSTEM_PROMPT,
+                    user_prompt,
+                    structured_output=not compatibility_mode,
+                    model=active_model,
+                    timeout_seconds=remaining,
+                )
+                outcome = "received"
+            except Exception as exc:
+                outcome = exc.code if isinstance(exc, AppError) else type(exc).__name__
+                raise
+            finally:
+                now = monotonic()
+                logging.getLogger("uvicorn.error").info(
+                    "provider_attempt request_id=%s attempt=%d model=%s route=%s reason=%s "
+                    "outcome=%s duration_ms=%d remaining_ms=%d",
+                    trace_id(), attempt + 1, active_model,
+                    "fallback" if active_model == normalized_fallback and fallback_used else "primary",
+                    retry_reason or "initial", outcome, (now-started)*1000,
+                    max(0, deadline-now)*1000 if deadline else -1,
+                )
             if repair is not None:
                 # Never accept an empty patch or an unrelated replacement.
 
@@ -252,11 +277,8 @@ async def _analyze_with_provider(
                 logger.info("requirements_retry reason=compatibility attempt=%d", attempt + 1)
                 continue
             raise ProviderError("PROVIDER_UNAVAILABLE") from error
-        except ProviderRateLimitError:
-            record("rate_limit")
-            raise
-        except (ProviderAuthenticationError, ProviderRequestRejected):
-            record("provider_rejected")
+        except (ProviderAuthenticationError, ProviderRequestRejected) as error:
+            record("auth_rejected" if isinstance(error, ProviderAuthenticationError) else "provider_rejected")
             raise
         except ProviderNonRetryableError:
             record("model_unavailable")
@@ -279,40 +301,44 @@ async def _analyze_with_provider(
                 continue
             raise
         except ProviderError as error:
-            record(error.code.lower())
+            limited = isinstance(error, ProviderRateLimitError)
+            record("rate_limit" if limited else error.code.lower())
+            switch = normalized_fallback is not None and not fallback_used
+            # Only reclaim the unused repair slot after a stalled primary and
+            # an explicit temporary gateway failure on the other model.
+            revisit = (
+                primary_stalled and fallback_used and attempt == 1
+                and isinstance(error, TemporaryHTTPError) and error.status in (502, 503)
+                and primary_model is not None and deadline is not None
+            )
             if (
-                has_budget
-                and provider_retries_used < 1
-                and error.code in ("PROVIDER_TIMEOUT", "PROVIDER_UNAVAILABLE")
-                and time_for_retry()
+                not has_budget or not time_for_retry()
+                or (provider_retries_used and not revisit)
+                or (limited and not switch)
+                or error.code not in ("PROVIDER_TIMEOUT", "PROVIDER_UNAVAILABLE")
             ):
-                provider_retries_used += 1
-                retry_reason = "provider"
-                if normalized_fallback is not None and not fallback_used:
-                    active_model = normalized_fallback
-                    fallback_used = True
-                    logger.info(
-                        "requirements_retry reason=provider_fallback code=%s model=%s attempt=%d",
-                        error.code,
-                        active_model,
-                        attempt + 1,
-                    )
-                    continue
-                delay = retry_delay_seconds
-                if deadline is not None:
-                    delay = min(
-                        delay, max(0.0, deadline - monotonic() - _MIN_REMAINING_SECONDS_FOR_RETRY)
-                    )
-                logger.info(
-                    "requirements_retry reason=provider code=%s attempt=%d delay_s=%.2f",
-                    error.code,
-                    attempt + 1,
-                    delay,
-                )
-                if delay > 0:
-                    await asyncio.sleep(delay)
-                continue
-            raise
+                record("recovery_exhausted")
+                raise
+            primary_stalled = attempt == 0 and error.code == "PROVIDER_TIMEOUT"
+            delay = error.retry_after if isinstance(error, TemporaryHTTPError) else 0.0
+            if limited or not switch:
+                delay = max(delay, retry_delay_seconds * 2**provider_retries_used * uniform(0.5, 1))
+            if delay and (deadline is None or deadline-monotonic() <= delay + _MIN_REMAINING_SECONDS_FOR_RETRY):
+                record("recovery_exhausted")
+                raise
+            if delay:
+                await asyncio.sleep(delay)
+            if not time_for_retry():
+                record("recovery_exhausted")
+                raise
+            if switch:
+                active_model = normalized_fallback
+                fallback_used = True
+            elif revisit:
+                active_model = primary_model
+            provider_retries_used += 1
+            retry_reason = "provider"
+            continue
         except AppError as error:
             record("truncation" if isinstance(error, TruncatedOutput) else "json")
             if (

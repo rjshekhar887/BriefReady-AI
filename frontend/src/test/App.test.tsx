@@ -560,3 +560,28 @@ it("retries the exact failed text and disables stale retry after edits", async (
   await user.click(screen.getByRole("button",{name:"Analyze request"}));
   expect(JSON.parse(send.mock.calls[4][1].body).request_text).toBe("New scope");
 });
+
+it.each([true, false])("preserves input and classifies provider and gateway outages (JSON %s)", async (json) => {
+  vi.stubEnv("VITE_API_BASE_URL", "http://localhost:8000");
+  const ref = "0123456789abcdef01234567";
+  const send = vi.fn().mockResolvedValue({
+    ok: false, status: 503, headers: new Headers({"X-Request-ID":ref}),
+    json: async () => {
+      if (!json) throw new SyntaxError("private gateway error");
+      return {error:{code:"PROVIDER_UNAVAILABLE", message:"private provider error", retryable:true}};
+    },
+  });
+  vi.stubGlobal("fetch", send);
+  render(<App />);
+  const field = screen.getByLabelText("Client project request");
+  fireEvent.change(field,{target:{value:fixture.original_request}});
+  fireEvent.click(screen.getByRole("button",{name:"Analyze request"}));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("temporarily unavailable");
+  expect(alert).toHaveTextContent("preserved");
+  expect(alert).toHaveTextContent(ref);
+  expect(alert).not.toHaveTextContent(/private|conflicting/);
+  expect(field).toHaveValue(fixture.original_request);
+  expect(screen.getByRole("button",{name:"Retry"})).toBeEnabled();
+  expect(send).toHaveBeenCalledTimes(1);
+});

@@ -248,3 +248,111 @@ async def test_stalled_call_leaves_time_for_fallback():
         )
     assert provider.models == ["primary", "backup"]
     assert result.original_request == LMS
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "faults,expected,waits,success",
+    [
+        ([], ["p"], [], True),
+        (["timeout"], ["p", "f"], [], True),
+        (["connect"], ["p", "f"], [], True),
+        ([502], ["p", "f"], [], True),
+        ([503], ["p", "f"], [], True),
+        ([504], ["p", "f"], [], True),
+        ([429], ["p", "f"], [3], True),
+        ([429, 429], ["p", "f"], [3], False),
+        ([503, 503], ["p", "f"], [], False),
+        ([401], ["p"], [], False),
+        (["timeout", 503], ["p", "f", "p"], [2], True),
+        (["timeout", 503, 503], ["p", "f", "p"], [2], False),
+        (["timeout", 503, "bad"], ["p", "f", "p"], [2], False),
+        ([503, "bad"], ["p", "f", "f"], [], True),
+        (["bad", "timeout"], ["p", "p", "f"], [], True),
+        (["long_wait"], ["p"], [], False),
+    ],
+)
+async def test_resilient_transport(monkeypatch, faults, expected, waits, success):
+    from unittest.mock import AsyncMock
+    from app.engines.requirements import engine
+
+    sleep = AsyncMock()
+    monkeypatch.setattr(engine.asyncio, "sleep", sleep)
+    monkeypatch.setattr(engine, "uniform", lambda *_: 1)
+    calls = []
+
+    def handle(request):
+        fault = faults[len(calls)] if len(calls) < len(faults) else None
+        calls.append(json.loads(request.content))
+        assert request.extensions["timeout"]["read"] <= 20
+        if fault == "timeout":
+            raise httpx.ReadTimeout("test")
+        if fault == "connect":
+            raise httpx.ConnectError("test")
+        if fault == "long_wait":
+            return httpx.Response(503, headers={"Retry-After": "59"})
+        if isinstance(fault, int):
+            return httpx.Response(fault, headers={"Retry-After": "3"} if fault == 429 else {})
+        raw = extraction()
+        if fault == "bad":
+            raw["unclear"][0]["evidence"] = "attendance tracking"
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(raw)}}]})
+
+    settings = Settings(llm_base_url="https://example.org/v1", llm_model="p", llm_api_key=SecretStr("test"))
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        pending = _analyze_with_provider(
+            LMS, OpenAICompatibleProvider(settings, client), primary_model="p",
+            fallback_model="f", timeout_seconds=60, retry_delay_seconds=1,
+        )
+        if success:
+            assert (await pending).original_request == LMS
+        else:
+            with pytest.raises(AppError) as err:
+                await pending
+            assert err.value.code == ("INVALID_MODEL_OUTPUT" if faults[-1] == "bad" else "PROVIDER_UNAVAILABLE")
+    assert [c["model"] for c in calls] == expected
+    assert [c.args[0] for c in sleep.await_args_list] == waits
+    if success and "bad" in faults:
+        assert "unclear.0" in calls[-1]["messages"][1]["content"]
+
+
+@pytest.mark.asyncio
+async def test_task_cancellation_stops_provider_without_failover():
+    import asyncio
+
+    started = asyncio.Event()
+    calls = []
+
+    class Pending:
+        async def extract_json(self, *args, **kwargs):
+            calls.append(kwargs["model"])
+            started.set()
+            await asyncio.sleep(10)
+
+    task = asyncio.create_task(_analyze_with_provider(
+        LMS, Pending(), primary_model="p", fallback_model="f", timeout_seconds=60
+    ))
+    await asyncio.wait_for(started.wait(), 1)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert calls == ["p"]
+
+
+@pytest.mark.asyncio
+async def test_disconnected_client_does_not_start_fallback():
+    from starlette.requests import Request
+    from app.core import diagnostics
+
+    async def receive():
+        return {"type": "http.disconnect"}
+
+    trace = diagnostics.AnalysisTrace(request=Request({"type": "http"}, receive))
+    token = diagnostics._current.set(trace)
+    calls = []
+    try:
+        with pytest.raises(AppError):
+            await run(iter([503, json.dumps(extraction())]), calls)
+        assert len(calls) == 1 and "client_disconnected" in trace.events
+    finally:
+        diagnostics._current.reset(token)
