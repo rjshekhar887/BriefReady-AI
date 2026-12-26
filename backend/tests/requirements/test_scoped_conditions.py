@@ -110,3 +110,17 @@ def test_full_quote_funding(base, join, option):
         groups = normalize_extraction(raw, source).requirements
         assert [r.evidence for r in groups.confirmed] == [base]
         assert [r.evidence for r in groups.unclear] == [option]
+
+
+@pytest.mark.parametrize("label", ["but its rate limits have not been confirmed.", "Gateway rate limits"])
+def test_single_open_detail(label):
+    sentence = "We require integration with the gateway, but its rate limits have not been confirmed."
+    future = "Additional modules may be introduced later depending on customer demand."
+    raw = dict(confirmed=[], missing=[], unclear=[dict(
+        text=label, evidence=label if label.startswith("but") else sentence,
+        category="technical", kind="decision", reason="Limits unknown",
+    )])
+    groups = normalize_extraction(raw, sentence + " " + future).requirements
+    assert len(groups.unclear) == 2
+    assert future in [r.evidence for r in groups.unclear]
+    assert len(groups.confirmed) == 1

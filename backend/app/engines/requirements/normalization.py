@@ -85,6 +85,13 @@ def _separate_requested_features(parsed: RawRequirementGroups, source: str) -> N
                 item.reason = "Details explicitly undecided."
         for item in parsed.unclear:
             if (
+                item.kind == "decision" and item.evidence
+                and item.evidence in source and item.evidence.rstrip(".") in sentence
+                and item.text.rstrip(".") == item.evidence.rstrip(".")
+                and item.text.rstrip(".") == "but " + details
+            ):
+                item.text = item.evidence = details
+            if (
                 item.text.rstrip(".") == details
                 and item.evidence in (sentence, sentence + ".")
                 and item.evidence in source
@@ -106,6 +113,18 @@ def _separate_requested_features(parsed: RawRequirementGroups, source: str) -> N
                     record("split_details")
         for span, group, kind in atoms:
             items = getattr(parsed, group)
+            # A contextual label can include the integration name from scope.
+            if group == "unclear":
+                subject = re.split(r"\s+(?:has|have|is|are|remain|remains)\s+", details, 1)[0]
+                words = _content_tokens(subject.lower()) - {"its", "the"}
+                if len(words) >= 2 and any(
+                    item.evidence in (sentence, sentence + ".")
+                    and words <= _content_tokens(item.text.lower())
+                    and _content_tokens(item.text.lower()) <= _content_tokens(sentence.lower())
+                    and item.kind == "decision"
+                    for item in items
+                ):
+                    continue
             if any(
                 item.evidence
                 and (span in item.evidence or item.evidence.rstrip(".") in span)
@@ -248,6 +267,20 @@ def _split_funding(parsed: RawRequirementGroups, source: str) -> None:
 
 def normalize_extraction(raw: dict, original_request: str) -> AnalysisResult:
     parsed = RawRequirementGroups.model_validate(raw)
+    # Retain explicitly contingent future additions omitted during extraction.
+    for match in re.finditer(
+        r"(?:^|(?<=[.!?])\s+)(Additional [\w -]{2,75} may be (?:introduced|added) "
+        r"later depending on [\w -]{2,75}\.)", original_request, re.I,
+    ):
+        option = match[1]
+        if not any(
+            r.evidence and (option in r.evidence or r.evidence in option)
+            for r in parsed.unclear + parsed.confirmed
+        ):
+            parsed.unclear.append(RawRequirement(
+                category="scope", kind="decision", text=option, evidence=option,
+                reason="Future addition depends on an explicit condition.",
+            ))
     _split_funding(parsed, original_request)
     _separate_requested_features(parsed, original_request)
     _retain_unopposed_exclusions(parsed, original_request)
