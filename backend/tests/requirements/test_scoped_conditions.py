@@ -124,3 +124,44 @@ def test_single_open_detail(label):
     assert len(groups.unclear) == 2
     assert future in [r.evidence for r in groups.unclear]
     assert len(groups.confirmed) == 1
+
+
+def test_hyphenated_no_show_not_treated_as_negation():
+    reporting = (
+        "System Administrators need an exportable dashboard showing room utilization rates, "
+        "peak booking hours, and no-show frequencies."
+    )
+    source = reporting + " Do not include online payments."
+    verify(reporting, source)
+    with pytest.raises(ContractValidationError):
+        verify("Include online payments.", source)
+
+
+def test_permission_may_vs_tentative_may():
+    permission = "Only System Administrators may export raw audit logs containing personally identifiable information."
+    tentative = "We may add audit log export later."
+    source = permission + " " + tentative
+    verify_semantic_support(permission, permission, "constraint", "confirmed", permission, "technical")
+    with pytest.raises(ContractValidationError):
+        verify_semantic_support(tentative, tentative, "deliverable", "confirmed", source, "functionality")
+
+
+def test_cross_document_single_word_collision_stays_isolated():
+    stack = (
+        "The web application must be built with React and TypeScript on the frontend, "
+        "FastAPI with Python 3.12 on the backend, and PostgreSQL."
+    )
+    exclusion = "Do not build native iOS or Android mobile applications."
+    source = stack + " " + exclusion
+    verify_semantic_support(stack, stack, "deliverable", "confirmed", source, "technical")
+    with pytest.raises(ContractValidationError):
+        verify_semantic_support(
+            "Build native mobile applications.",
+            exclusion,
+            "deliverable",
+            "confirmed",
+            source,
+            "technical",
+        )
+    with pytest.raises(ContractValidationError):
+        verify_semantic_support("Include login.", "Include login. Do not include login.", "deliverable", "confirmed", "Include login. Do not include login.", "functionality")

@@ -525,7 +525,8 @@ def _local_cues(
             cue_pattern is _NEGATION_CUE
             and cue.group().lower() == "no"
             and re.match(
-                r"\s+(?:later|sooner|earlier|more|less|fewer|longer)\s+than\b",
+                r"\s+(?:later|sooner|earlier|more|less|fewer|longer)\s+than\b"
+                r"|-(?:show|shows|op|ops|code|sql|cache|brainer|fault)\b",
                 normalized_clause[cue.end():],
             )
         ):
@@ -549,9 +550,18 @@ def _local_cues(
         if (
             cue_pattern is _CONDITIONAL_CUE
             and cue.group().lower() == "may"
-            and re.match(
-                r"\s+(?:(?:0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?(?:,?\s+(?:19|20)\d{2})|(?:19|20)\d{2})\b",
-                normalized_clause[cue.end():],
+            and (
+                re.match(
+                    r"\s+(?:(?:0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?(?:,?\s+(?:19|20)\d{2})|(?:19|20)\d{2})\b",
+                    normalized_clause[cue.end():],
+                )
+                or (
+                    re.search(r"\bonly\b[^,.;]{1,60}\s+$", normalized_clause[:cue.start()])
+                    and not re.match(
+                        r"\s+be\s+(?:added|included|introduced|needed|required)\b",
+                        normalized_clause[cue.end():],
+                    )
+                )
             )
         ):
             continue
@@ -1032,10 +1042,18 @@ def _clause_conflicts_with_item(
     # Single-feature requirements (e.g. "Implement login", "Include payments") stay strict.
     if len(text_tokens) <= 2:
         return True
+    clause_tokens = _content_tokens(clause_lower)
+    # For a different multi-topic clause, require either multiple overlapping cued
+    # tokens, a shared bigram, full clause-topic containment (e.g. "No login"),
+    # or a short requirement with a non-generic cued token.
+    if len(cued_tokens) >= 2:
+        return True
+    if clause_tokens and clause_tokens <= target_tokens:
+        return True
     for tok in cued_tokens:
-        if tok not in _GENERIC_MODIFIER_TOKENS:
-            return True
         if _bigrams_around(clause, tok) & _bigrams_around(text_lower, tok):
+            return True
+        if len(text_tokens) <= 4 and tok not in _GENERIC_MODIFIER_TOKENS:
             return True
     return False
 
