@@ -163,6 +163,36 @@ class ItemFailures(ContractValidationError):
         self.accepted = accepted
 
 
+def _remove_echoes(decisions: list[Requirement]) -> None:
+    """Keep the verified source decision when a fallback also paraphrases it."""
+    exact = {r.text.rstrip(".") for r in decisions if r.text == r.evidence}
+    full_conflicts = {
+        r.evidence for r in decisions if r.text == f"Conflict — {r.evidence}"
+    }
+
+    def echo(r: Requirement) -> bool:
+        quote = r.evidence
+        if not quote or r.kind != "decision":
+            return False
+        if quote in full_conflicts and r.text.startswith("Conflict — "):
+            subject = r.text.removeprefix("Conflict — ")
+            return subject != quote and quote.startswith((subject + " ", subject + "."))
+        pair = _SCOPE_AND_DETAILS.fullmatch(quote.removesuffix("."))
+        if not pair or pair["details"] not in exact:
+            return False
+        label = re.sub(r" needs? confirmation[.]?$", "", r.text.lower())
+        return bool(
+            label != r.text.lower()
+            and _content_tokens(pair["details"]) & _content_tokens(label)
+            and _content_tokens(label) <= _content_tokens(quote)
+        )
+
+    unique = [r for r in decisions if not echo(r)]
+    if len(unique) != len(decisions):
+        decisions[:] = unique
+        record("duplicate_decision")
+
+
 def normalize_extraction(raw: dict, original_request: str) -> AnalysisResult:
     parsed = RawRequirementGroups.model_validate(raw)
     _separate_requested_features(parsed, original_request)
@@ -257,6 +287,12 @@ def normalize_extraction(raw: dict, original_request: str) -> AnalysisResult:
 
     if failures:
         raise ItemFailures(failures, normalized)
+
+    _remove_echoes(normalized["unclear"])
+    for index, requirement in enumerate(
+        normalized["confirmed"] + normalized["unclear"] + normalized["missing"], 1
+    ):
+        requirement.id = f"REQ-{index:03d}"
 
     result = AnalysisResult(
         original_request=original_request,
