@@ -10,6 +10,8 @@ from app.core.errors import ContractValidationError
 from app.core.validation import validate_analysis
 from app.engines.requirements.evidence import (
     MissingConflictLabel,
+    UnsupportedLabel,
+    _content_tokens,
     expand_exclusion_evidence,
     verify_exact_evidence,
     verify_missing_evidence,
@@ -45,65 +47,133 @@ class RawRequirementGroups(BaseModel):
     missing: list[RawRequirement]
 
 
-# Split only an explicit, standalone request followed by undecided attributes
-# of the same noun. Do not turn conditional, quoted or disputed scope into work.
-_REQUEST_WITH_DETAILS = re.compile(
-    r"(?:^|(?<=[.!?])\s+|\n\n)(?P<request>We need (?P<feature>(?:[\w-]+ ){0,3}"
-    r"(?P<noun>[a-z]{3,})s)), but (?P<details>the (?P=noun) "
-    r"(?:duration|format|size|layout|frequency|schedule|design|color|length|details)"
-    r"[^.!?;\n]*? (?:has|have) not (?:yet )?been (?:decided|finalized|defined))"
-    r"(?=\.|$)",
+# Decompose only explicit scope with a separate, explicitly open decision.
+# Source slices are always checked against the complete request below.
+_SCOPE_AND_DETAILS = re.compile(
+    r"(?:^|(?<=[.!?])\s+|\n\n)(?P<scope>(?:we (?:need|require|must have) [^,.;!?\n]{2,100}"
+    r"|[^,.;!?\n]{2,100} (?:is|are) (?:mandatory|required|essential)))"
+    r",?\s+(?:but|while|although|yet)\s+(?P<details>[^.!?;\n]{2,240}?"
+    r"(?:(?:has|have) not (?:yet )?been (?:decided|finalized|defined|specified)"
+    r"|(?:is|are|remain|remains) (?:undecided|unspecified|open|unconfirmed)))"
+    r"(?=[.!?]|$)",
     re.IGNORECASE,
 )
 
 
 def _separate_requested_features(parsed: RawRequirementGroups, source: str) -> None:
-    for match in _REQUEST_WITH_DETAILS.finditer(source):
-        feature = match["feature"].lower()
+    for match in _SCOPE_AND_DETAILS.finditer(source):
+        scope, details = match["scope"], match["details"]
         if re.search(
-            r"\b(?:no|not|maybe|optional|possible|future|to|if|without|fewer|less)\b", feature
+            r"\b(?:no|not|maybe|optional|possible|future|to|if|without|fewer|less|unless|"
+            r"approval|whether|depending|except|only|might|may|could|subject|pending)\b",
+            scope,
+            re.I,
         ):
             continue
-        if any(feature in item.text.lower() for item in parsed.confirmed):
-            continue
-        request, details = match["request"], match["details"]
-        sentence = source[match.start("request") : match.end("details")]
-        for item in parsed.unclear:
-            if not item.evidence or item.evidence.removesuffix(".") not in (sentence, details):
-                continue
-            if item.text.removesuffix(".") not in (sentence, details) or item.kind == "exclusion":
-                continue
-            if item.evidence not in source or (
-                item.text.startswith(request) and request not in item.evidence
+        sentence = source[match.start("scope") : match.end("details")]
+        atoms = ((scope, "confirmed", "deliverable"), (details, "unclear", "decision"))
+        # Split whole-sentence labels without altering any other claim.
+        for name in ("confirmed", "unclear"):
+            for item in getattr(parsed, name):
+                if (
+                    item.evidence in (sentence, sentence + ".")
+                    and item.evidence in source
+                    and item.text.removesuffix(".") == sentence
+                    and item.kind != "exclusion"
+                ):
+                    item.text = item.evidence = scope if name == "confirmed" else details
+                    if name == "confirmed":
+                        item.kind = "deliverable"
+                    record("split_details")
+        for span, group, kind in atoms:
+            items = getattr(parsed, group)
+            if any(
+                item.evidence
+                and (span in item.evidence or item.evidence in span)
+                and item.kind != "exclusion"
+                and item.text.lower().strip(".") in span.lower()
+                for item in items
             ):
                 continue
-            # Both items go through the same exact, semantic and conflict checks
-            # as any provider item. Never reconstruct a quotation from pieces.
-            parsed.confirmed.append(
+            # Do not override another classification of the same feature.
+            if group == "confirmed" and any(
+                scope.lower() in item.text.lower() for item in parsed.unclear
+            ):
+                continue
+            items.append(
                 RawRequirement(
                     category="functionality",
-                    kind="deliverable",
-                    text=request,
-                    evidence=request,
-                    reason="Explicitly requested separately from undecided details.",
+                    kind=kind,
+                    text=span,
+                    evidence=span,
+                    reason="Explicit scope."
+                    if group == "confirmed"
+                    else "Details explicitly undecided.",
                 )
             )
-            if item.text.rstrip(".") == sentence:
-                item.text = details
-                item.evidence = details
             record("split_details")
-            break
+
+
+_EXPLICIT_EXCLUSION = re.compile(
+    r"(?:^|(?<=[.!?])\s+)(?P<quote>(?:do not include|exclude) "
+    r"(?P<subject>[\w -]{2,90})(?:[.!]|$))",
+    re.IGNORECASE,
+)
+
+
+def _retain_unopposed_exclusions(parsed: RawRequirementGroups, source: str) -> None:
+    """Recover only standalone, unqualified directives with no competing mentions."""
+    for match in _EXPLICIT_EXCLUSION.finditer(source):
+        quote = match["quote"]
+        if any(
+            i.evidence and (quote in i.evidence or i.evidence in quote)
+            for i in parsed.confirmed + parsed.unclear
+        ):
+            continue
+        subject = match["subject"]
+        if re.search(
+            r"\b(if|until|unless|when|except|but|without|depending|only|yet|for now)\b",
+            subject,
+            re.I,
+        ):
+            continue
+        tokens = _content_tokens(subject.lower())
+        rest = source[: match.start("quote")] + " " + source[match.end("quote") :]
+        if not tokens or tokens & _content_tokens(rest.lower()):
+            continue
+        parsed.confirmed.append(
+            RawRequirement(
+                category="scope",
+                kind="exclusion",
+                text=quote,
+                evidence=quote,
+                reason="Explicit exclusion in the request.",
+            )
+        )
+        record("retained_exclusion")
+
+
+class ItemFailures(ContractValidationError):
+    """Keep accepted items private until replacement items pass full validation."""
+
+    def __init__(self, failures, accepted):
+        super().__init__(str(failures[0][0]))
+        self.field_path = failures[0][0].field_path
+        self.failures = failures
+        self.accepted = accepted
 
 
 def normalize_extraction(raw: dict, original_request: str) -> AnalysisResult:
     parsed = RawRequirementGroups.model_validate(raw)
     _separate_requested_features(parsed, original_request)
+    _retain_unopposed_exclusions(parsed, original_request)
 
     normalized: dict[str, list[Requirement]] = {
         "confirmed": [],
         "unclear": [],
         "missing": [],
     }
+    failures = []
     next_id = 1
     seen: set[tuple[str, str, str, str | None]] = set()
 
@@ -114,6 +184,17 @@ def normalize_extraction(raw: dict, original_request: str) -> AnalysisResult:
             try:
                 if group_name == "missing":
                     verify_missing_evidence(evidence)
+                    if item.kind == "exclusion":
+                        if any(
+                            r.kind == "exclusion"
+                            and r.text.casefold().rstrip(".") == text.casefold().rstrip(".")
+                            for r in normalized["confirmed"]
+                        ):
+                            record("duplicate_exclusion")
+                            continue
+                        raise ContractValidationError(
+                            "An exclusion needs a verified negative source quote"
+                        )
                 else:
                     if item.kind == "exclusion":
                         evidence = expand_exclusion_evidence(original_request, evidence)
@@ -121,17 +202,40 @@ def normalize_extraction(raw: dict, original_request: str) -> AnalysisResult:
                     args = (evidence or "", item.kind, group_name, original_request, item.category)
                     try:
                         verify_semantic_support(text, *args)
+                    except UnsupportedLabel:
+                        # A short, explicitly tentative quote can stand as its
+                        # own label. Never preserve the unsupported explanation.
+                        if (
+                            group_name != "unclear"
+                            or not evidence
+                            or len(evidence) > 320
+                            or not re.search(
+                                r"\b(?:might|considering|undecided|optional|not (?:yet )?been (?:decided|finalized))\b",
+                                evidence,
+                                re.I,
+                            )
+                            or not (
+                                _content_tokens(text.lower()) & _content_tokens(evidence.lower())
+                            )
+                            or re.search(r"[.!?]\s+\w", evidence)
+                        ):
+                            raise
+                        text = evidence
+                        verify_semantic_support(text, *args)
+                        item.reason = "The source explicitly leaves this decision open."
+                        record("quoted_decision")
                     except MissingConflictLabel:
                         text = f"Conflict — {text}"
                         verify_semantic_support(text, *args)
                         record("conflict_label")
             except ContractValidationError as exc:
                 exc.field_path = f"{group_name}.{index}"
-                raise
+                failures.append((exc, item))
+                continue
 
-            evidence_key = evidence
+            evidence_key = evidence.rstrip(" .,") if evidence else None
             duplicate_key = (
-                " ".join(text.lower().split()),
+                " ".join(text.lower().split()).rstrip(" .,"),
                 item.category,
                 item.kind,
                 evidence_key,
@@ -150,6 +254,9 @@ def normalize_extraction(raw: dict, original_request: str) -> AnalysisResult:
             )
             normalized[group_name].append(requirement)
             next_id += 1
+
+    if failures:
+        raise ItemFailures(failures, normalized)
 
     result = AnalysisResult(
         original_request=original_request,

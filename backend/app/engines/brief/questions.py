@@ -211,6 +211,11 @@ def _decision_dimension(requirement: Requirement) -> str:
         r"\b(project budget|total budget|budget amount|project cost)\b", text
     ):
         return "budget.amount"
+    # A delivery date does not establish the duration of a separate service.
+    if requirement.category == "timeline" and re.search(
+        r"\b(duration|period|retention|frequency|interval)\b", requirement.text, re.I
+    ):
+        return f"duration:{_normalized(requirement.text)}"
     if requirement.category == "timeline" or re.search(
         r"\b(deadline|delivery date|due date|deliver by|asap)\b", text
     ):
@@ -546,10 +551,11 @@ def _already_confirmed(
     requirement: Requirement, confirmed: Iterable[Requirement]
 ) -> bool:
     confirmed_items = list(confirmed)
-    if _excluded_by_confirmed(requirement, confirmed_items):
-        return True
+    # A broad feature-family exclusion cannot resolve opposing source instructions.
     if _is_conflict(requirement):
         return False
+    if _excluded_by_confirmed(requirement, confirmed_items):
+        return True
     return any(
         _confirmed_resolves(requirement, item)
         for item in confirmed_items
@@ -630,6 +636,8 @@ def _question_text(
         return "What visual references or design examples should be followed?"
     if dimension == "timeline.milestones":
         return "What milestones or review dates are required?"
+    if dimension.startswith("duration:"):
+        return f"Could you specify the {requirement.text.strip().rstrip('.?')}?"
     if dimension == "timeline.deadline":
         return "What is the exact delivery deadline?"
     if dimension == "budget.payment_schedule":

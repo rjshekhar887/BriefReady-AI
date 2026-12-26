@@ -161,6 +161,10 @@ def verify_missing_evidence(evidence: str | None) -> None:
         raise ContractValidationError("Missing requirement evidence must be null")
 
 
+class UnsupportedLabel(ContractValidationError):
+    """A provider paraphrase contains vocabulary outside its quote."""
+
+
 class MissingConflictLabel(ContractValidationError):
     """Both sides were quoted but the unclear item needs an explicit label."""
 
@@ -208,7 +212,7 @@ def verify_semantic_support(
         if "alt" in required_tokens and re.search(r"\balternative\b", evidence_lower):
             required_tokens.discard("alt")
         if required_tokens and not required_tokens <= evidence_tokens:
-            raise ContractValidationError(
+            raise UnsupportedLabel(
                 "Evidence does not semantically support the requirement text"
             )
 
@@ -546,7 +550,7 @@ def _local_cues(
             cue_pattern is _CONDITIONAL_CUE
             and cue.group().lower() == "may"
             and re.match(
-                r"\s+(?:\d{1,2}\s+)?(?:19|20)\d{2}\b",
+                r"\s+(?:(?:0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?(?:,?\s+(?:19|20)\d{2})|(?:19|20)\d{2})\b",
                 normalized_clause[cue.end():],
             )
         ):
@@ -955,6 +959,20 @@ def _clause_conflicts_with_item(
     }
     if not cued_tokens:
         return False
+    # A condition on the availability of a resource qualifies the dependent
+    # feature, not a separate, explicit constraint on that resource.
+    if cue_pattern is _CONDITIONAL_CUE and len(cued_tokens) == 1:
+        resource = next(iter(cued_tokens))
+        condition = re.search(
+            rf"\b(?:if|when|provided)\s+(?:the\s+)?{re.escape(resource)}\s+"
+            r"(?:permits?|allows?|is available|is sufficient)\b",
+            clause_lower,
+        )
+        if condition and not (
+            _content_tokens(clause_lower[:condition.start()] + " " + clause_lower[condition.end():])
+            & target_tokens
+        ):
+            return False
     # A delivery channel alone is not the subject. Keep bare "online" and
     # any overlapping feature nouns strict, including "online fee payments".
     if len(cued_tokens) == 1 and cued_tokens <= {"online", "offline"}:
