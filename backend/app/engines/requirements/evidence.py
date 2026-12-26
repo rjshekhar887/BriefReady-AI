@@ -8,7 +8,7 @@ from app.core.errors import ContractValidationError
 
 _TOKEN_PATTERN = re.compile(r"[a-z0-9]+(?:'[a-z]+)?", re.IGNORECASE)
 _CLAUSE_BOUNDARY = re.compile(
-    r"[.!?;]+|\b(?:but|however|yet|although|whereas|while)\b",
+    r",\s+(?=with (?:a )?(?:possible |potential )?additional\b)|[.!?;]+|\b(?:but|however|yet|although|whereas|while)\b",
     re.IGNORECASE,
 )
 _NUMBER_WORDS = {
@@ -959,6 +959,48 @@ def _clause_conflicts_with_item(
     }
     if not cued_tokens:
         return False
+    if (
+        cue_pattern is _NEGATION_CUE
+        and cued_tokens <= {"phase", "explicitly"}
+        and not (target_tokens & _content_tokens(clause_lower)) - cued_tokens
+        and re.search(r"\bphase \d", clause_lower)
+        and re.search(r"\bphase \d", evidence_lower)
+    ):
+        return False
+    if cue_pattern is _CONDITIONAL_CUE:
+        # A trailing dependency names the resource, not the feature it controls.
+        # Never narrow a condition within the item's own source quotation.
+        dependency = re.search(
+            r"\b(?:depending on|subject to|(?:only )?if (?:sufficient |adequate )?)"
+            r"[^.;]*(?:demand|approval|funding|budget|resources|available|permits?)$",
+            clause_lower,
+        )
+        if dependency and not (
+            _content_tokens(clause_lower[:dependency.start()]) & target_tokens
+        ) and len(target_tokens - cued_tokens) >= 1:
+            return False
+        if dependency and re.fullmatch(r"if funding permits?", dependency[0]):
+            # "permits" here is a verb, not another occurrence of a noun.
+            clause_lower = clause_lower[:dependency.start()].rstrip()
+        # Thousands separators can leave a common group of zeroes.
+        if cued_tokens == {"000"} and re.search(r"\d,000", clause_lower):
+            numbers = set(re.findall(r"\d[\d,]*\d", clause_lower))
+            if numbers.isdisjoint(re.findall(r"\d[\d,]*\d", evidence_lower)):
+                return False
+        # A noun used only as a modifier of a different object in a
+        # separate proposal cannot by itself qualify an explicit action.
+        if len(cued_tokens) == 1 and len(target_tokens) > 1:
+            shared = next(iter(cued_tokens))
+            other = _content_tokens(clause_lower) - target_tokens
+            pairs = _bigrams_around(clause_lower, shared)
+            if (
+                re.search(r"\b(?:may|might|could) (?:add|introduce|include)\b", clause_lower)
+                and re.search(r"\b(?:must|require|required|mandatory)\b", evidence_lower)
+                and len(re.findall(rf"\b{re.escape(shared)}s?\b", clause_lower)) == 1
+                and any(left == shared and right in other for left, right in pairs)
+                and not pairs & _bigrams_around(evidence_lower, shared)
+            ):
+                return False
     # A condition on the availability of a resource qualifies the dependent
     # feature, not a separate, explicit constraint on that resource.
     if cue_pattern is _CONDITIONAL_CUE and len(cued_tokens) == 1:
