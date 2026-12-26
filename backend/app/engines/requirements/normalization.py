@@ -10,6 +10,7 @@ from app.core.errors import ContractValidationError
 from app.core.validation import validate_analysis
 from app.engines.requirements.evidence import (
     MissingConflictLabel,
+    UnsupportedLabel,
     _content_tokens,
     expand_exclusion_evidence,
     verify_exact_evidence,
@@ -201,6 +202,28 @@ def normalize_extraction(raw: dict, original_request: str) -> AnalysisResult:
                     args = (evidence or "", item.kind, group_name, original_request, item.category)
                     try:
                         verify_semantic_support(text, *args)
+                    except UnsupportedLabel:
+                        # A short, explicitly tentative quote can stand as its
+                        # own label. Never preserve the unsupported explanation.
+                        if (
+                            group_name != "unclear"
+                            or not evidence
+                            or len(evidence) > 320
+                            or not re.search(
+                                r"\b(?:might|considering|undecided|optional|not (?:yet )?been (?:decided|finalized))\b",
+                                evidence,
+                                re.I,
+                            )
+                            or not (
+                                _content_tokens(text.lower()) & _content_tokens(evidence.lower())
+                            )
+                            or re.search(r"[.!?]\s+\w", evidence)
+                        ):
+                            raise
+                        text = evidence
+                        verify_semantic_support(text, *args)
+                        item.reason = "The source explicitly leaves this decision open."
+                        record("quoted_decision")
                     except MissingConflictLabel:
                         text = f"Conflict — {text}"
                         verify_semantic_support(text, *args)

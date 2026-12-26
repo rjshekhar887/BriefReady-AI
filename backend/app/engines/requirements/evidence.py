@@ -161,6 +161,10 @@ def verify_missing_evidence(evidence: str | None) -> None:
         raise ContractValidationError("Missing requirement evidence must be null")
 
 
+class UnsupportedLabel(ContractValidationError):
+    """A provider paraphrase contains vocabulary outside its quote."""
+
+
 class MissingConflictLabel(ContractValidationError):
     """Both sides were quoted but the unclear item needs an explicit label."""
 
@@ -208,7 +212,7 @@ def verify_semantic_support(
         if "alt" in required_tokens and re.search(r"\balternative\b", evidence_lower):
             required_tokens.discard("alt")
         if required_tokens and not required_tokens <= evidence_tokens:
-            raise ContractValidationError(
+            raise UnsupportedLabel(
                 "Evidence does not semantically support the requirement text"
             )
 

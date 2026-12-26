@@ -89,7 +89,9 @@ async def test_targeted_patch(unrelated):
             if self.calls == 1:
                 return raw(item(first), item("Show prices and addresses", "deliverable", second))
             assert "ONLY corrections" in user
-            return raw(dict(item(first), category="scope"), item(first if unrelated else second))
+            return raw(
+                item("List houses", e=first + " " + second), item(first if unrelated else second)
+            )
 
     p = Provider()
     if unrelated:
@@ -169,3 +171,14 @@ def test_quoted_exclusion_in_missing_is_reconciled_only_with_verified_scope():
     assert result.requirements.confirmed[-1].evidence == exclusion["text"]
     with pytest.raises(ContractValidationError):
         normalize_extraction(data, "Show distances.")
+
+
+def test_only_verbatim_uncertainty_survives_bad_paraphrase():
+    quote = "We might add notifications."
+    data = raw()
+    data["unclear"] = [item("SMS notifications", "decision", quote)]
+    result = normalize_extraction(data, quote)
+    assert result.requirements.unclear[0].text == quote
+    assert not result.requirements.confirmed
+    with pytest.raises(ContractValidationError):
+        normalize_extraction(dict(raw(), unclear=[item("Insurance", "decision", quote)]), quote)

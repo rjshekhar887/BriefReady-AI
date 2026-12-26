@@ -198,23 +198,31 @@ async def _analyze_with_provider(
                 # Never accept an empty patch or an unrelated replacement.
 
                 patch = RawRequirementGroups.model_validate(raw)
-                replacements = patch.confirmed + patch.unclear
+                # Gemini may answer a patch request with a new full document.
+                # Only import the corrections requested by this transaction.
+                selected = set()
                 for failure, item in repair.failures:
-                    if failure.field_path.startswith("missing.") and any(
-                        r.evidence is None
-                        and r.category == item.category
-                        and r.text.casefold() == item.text.casefold()
-                        for r in patch.missing
-                    ):
-                        continue
-                    terms = _content_tokens(item.text.lower())
-                    if not any(
-                        terms & _content_tokens(r.text.lower())
-                        and r.evidence
-                        and (item.evidence in r.evidence or r.evidence in item.evidence)
-                        for r in replacements
-                    ):
+                    matches = []
+                    if failure.field_path.startswith("missing."):
+                        matches = [
+                            r
+                            for r in patch.missing
+                            if r.evidence is None
+                            and r.category == item.category
+                            and r.text.casefold() == item.text.casefold()
+                        ]
+                    if not matches:
+                        terms = _content_tokens(item.text.lower())
+                        matches = [
+                            r
+                            for r in patch.confirmed + patch.unclear
+                            if r.evidence
+                            and (item.evidence in r.evidence or r.evidence in item.evidence)
+                            and terms & _content_tokens(r.text.lower())
+                        ]
+                    if not matches:
                         raise ContractValidationError("Repair did not cover rejected evidence")
+                    selected.update(id(r) for r in matches)
                 for group, accepted in repair.accepted.items():
                     # Some providers echo verified claims under new categories
                     # even when asked for a patch. Keep the original classification.
@@ -228,7 +236,9 @@ async def _analyze_with_provider(
 
                     known = {identity(r) for r in accepted}
                     raw[group] = [r.model_dump(exclude={"id"}) for r in accepted] + [
-                        r.model_dump() for r in getattr(patch, group) if identity(r) not in known
+                        r.model_dump()
+                        for r in getattr(patch, group)
+                        if id(r) in selected and identity(r) not in known
                     ]
             result = normalize_extraction(raw, request_text)
             validate_analysis(result, request_text)
