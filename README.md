@@ -66,14 +66,14 @@ Expected: explicit features, technology, budget, deadline and responsibilities r
 
 | Check | Result |
 | --- | --- |
-| Backend pytest (`fix/round3-handover-polish`) | 442 passed, 1 opt-in live smoke test skipped, 0 failed |
+| Backend pytest (`fix/round3-handover-polish`) | 447 passed, 1 opt-in live smoke test skipped, 0 failed |
 | Frontend Vitest | 47 passed (6 test files) |
-| Playwright E2E (`e2e/journey.py`, local Chrome) | 8 scenarios passed (1366px, 390px, + 6 fixture scenarios; 0 model calls for regeneration) |
+| Playwright E2E (`e2e/journey.py`, local Chrome) | 8 scenarios passed (1366px, 390px, + 6 fixture scenarios; 0 model calls for regeneration; 0 favicon 404s) |
 | Python dependency and compilation checks | Passed (`pip check`, `compileall`) |
 | TypeScript and Vite build | Passed (`tsc -b`, `vite build`) |
 | Frozen v1 API contract | Covered by passing backend suite |
-| Live Gemini matrix (8 diverse domains, local `develop`) | 7/8 HTTP 200 with exact evidence, live failover verified (`saas_contradiction`), regeneration `78→81` & `68→81`; 9,069-char multi-section spec still hit a conservative cross-clause conditional rejection |
-| Live production acceptance (`c5e8f3c`) | Cold start `/health` 200 (18.57s); desktop `1366×900` passed (6.06s, regen `68→81`, copy OK); mobile `390×844` analyzed with live failover+repair (24.32s, `calls=3`, 0 overflow, copy OK); third API POST returned 502 on older `main` (re-tested 200 in 3.60s locally on fix branch) |
+| Live Gemini matrix (local `develop` + fix branch) | 7/8 diverse baseline domains passed with `ev_ok=True`; post-fix matrix passed 6/6 with `ev_ok=True`: `near_limit_booking` (9,069 chars, HTTP 200 in `18.45s`, `calls=2`), `third_api_inventory` (3/3 HTTP 200 in `1.63–2.54s`), `mobile_healthcare_regen` (telehealth exclusion resolved `58→68`), and unseen `ecom_multi_section` (1,274 chars, HTTP 200 in `3.13s`) |
+| Live production acceptance (`c5e8f3c`) | Cold start `/health` 200 (18.57s); desktop `1366×900` passed (6.06s, regen `68→81`, copy OK); mobile `390×844` analyzed with live failover+repair (24.32s, `calls=3`, 0 overflow, copy OK); third API POST returned 502 on older `main` (re-tested 3/3 HTTP 200 locally on fix branch) |
 
 All automated CI runs use controlled provider fixtures; live provider results are separate and are not a guarantee against future upstream outages.
 

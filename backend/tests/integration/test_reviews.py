@@ -538,3 +538,27 @@ def test_florist_feature_status_is_not_part_of_the_feature_name(label):
         "Include email reminders in phase two.",
     ]:
         assert review(base, {"Q-001": value}).decisions[0].status == "unresolved"
+
+
+def test_might_add_later_not_finalized_exclusion_resolves():
+    base = COLLEGE.model_copy(deep=True)
+    evidence = "We might add telehealth video visits later, but that has not been finalized."
+    base.original_request = base.original_request.replace(
+        base.requirements.unclear[0].evidence, evidence
+    )
+    base.requirements.unclear[0].text = evidence
+    base.requirements.unclear[0].evidence = evidence
+    before = review(base, {})
+    assert (
+        before.decisions[0].text
+        == "Should we include telehealth video visits in the initial release?"
+    )
+    after = review(base, {"Q-001": "No, exclude telehealth video visits in the initial release."})
+    assert after.decisions[0].status == "resolved"
+    assert after.requirements.confirmed[-1].kind == "exclusion"
+    assert after.requirements.confirmed[-1].evidence == evidence
+    assert len(after.deliverables) == len(before.deliverables)
+    assert after.assessment.score > before.assessment.score
+    ambiguous = review(base, {"Q-001": "Maybe exclude telehealth later"})
+    assert ambiguous.decisions[0].status == "unresolved"
+    assert ambiguous.assessment.score == before.assessment.score

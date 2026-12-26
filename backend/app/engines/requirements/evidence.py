@@ -38,7 +38,7 @@ _NONCONTENT_WORDS = {
     "a", "an", "and", "are", "as", "at", "be", "been", "being", "by", "for",
     "from", "has", "have", "in", "into", "is", "it", "its", "of", "on", "or",
     "the", "their", "this", "those", "to", "was", "were", "will", "with",
-    "would", "should", "could", "may", "might", "must", "can", "cannot",
+    "would", "should", "could", "may", "might", "must", "can", "cannot", "able",
     "do", "does", "did", "not", "no", "never", "without", "exclude", "excluding",
     "excluded", "avoid", "unnecessary", "include", "including", "implement",
     "build", "create", "develop", "add", "make", "use", "provide", "supplies",
@@ -307,6 +307,7 @@ def verify_semantic_support(
             if not (
                 _optional_modifier_preserved_in_text(clause, text_lower, target_tokens)
                 or _when_qualifier_preserved_in_text(clause, text_lower, target_tokens)
+                or _if_runtime_rule_preserved_in_text(clause, text_lower, target_tokens)
             )
         ]
         if unmatched_conditional:
@@ -449,11 +450,11 @@ def _source_clauses(value: str) -> Iterator[str]:
             prefix = value[start:boundary.start()]
             if re.search(r"\b(?:not|as|n['’ʼ]t)\s+$", prefix, re.IGNORECASE):
                 continue
-        clause = value[start:boundary.start()].strip(" ,:")
+        clause = value[start:boundary.start()].strip(" ,:\r\n\t")
         if clause:
             yield clause
         start = boundary.end()
-    clause = value[start:].strip(" ,:")
+    clause = value[start:].strip(" ,:\r\n\t")
     if clause:
         yield clause
 
@@ -772,6 +773,42 @@ _NON_WHEN_CONDITIONAL_CUE = re.compile(
 )
 
 
+_RUNTIME_RULE_VERB = re.compile(r"\b(?:must|should|will|shall|automatically)\b", re.IGNORECASE)
+
+
+def _is_runtime_behavioral_clause(normalized_clause: str) -> bool:
+    """Return True when a clause's only conditional cues are deterministic runtime 'if'/'when'."""
+    cues = _local_cues(normalized_clause, _CONDITIONAL_CUE)
+    if not cues:
+        return False
+    if any(cue.group().lower() not in {"when", "if"} for cue in cues):
+        return False
+    return _SCOPE_CONDITION_CUE.search(normalized_clause) is None
+
+
+def _if_runtime_rule_preserved_in_text(
+    source_clause: str,
+    text_lower: str,
+    target_tokens: set[str],
+) -> bool:
+    """Allow confirmed runtime rules with 'if <non-scope condition>' preserved verbatim."""
+    normalized = _normalize_apostrophes(source_clause).lower()
+    if not _is_runtime_behavioral_clause(normalized):
+        return False
+    if not _RUNTIME_RULE_VERB.search(normalized):
+        return False
+    if_match = re.search(r"\bif\s+([^,.;]+)", normalized)
+    if not if_match:
+        return False
+    if "if " not in text_lower:
+        return False
+    text_if_match = re.search(r"\bif\s+([^,.;]+)", text_lower)
+    if not text_if_match:
+        return False
+    cond_tokens = _content_tokens(if_match.group(1))
+    return bool(cond_tokens) and cond_tokens <= _content_tokens(text_if_match.group(1))
+
+
 def _when_qualifier_preserved_in_text(
     source_clause: str,
     text_lower: str,
@@ -959,7 +996,7 @@ def _clause_conflicts_with_item(
     cue_pattern: re.Pattern[str] = _NEGATION_CUE,
 ) -> bool:
     """Distinguish real feature conflicts from incidental single-word collisions."""
-    clause_lower = _normalize_apostrophes(clause).lower().strip(" ,:")
+    clause_lower = _normalize_apostrophes(clause).lower().strip(" ,:\r\n\t")
     # If the clause overlaps the item's own quoted evidence, always check strictly.
     if clause_lower and (clause_lower in evidence_lower or evidence_lower in clause_lower):
         return True
@@ -978,6 +1015,10 @@ def _clause_conflicts_with_item(
     ):
         return False
     if cue_pattern is _CONDITIONAL_CUE:
+        # A deterministic runtime 'when'/'if' rule in a different paragraph
+        # does not turn an unrelated confirmed requirement into a tentative one.
+        if _is_runtime_behavioral_clause(clause_lower):
+            return False
         # A trailing dependency names the resource, not the feature it controls.
         # Never narrow a condition within the item's own source quotation.
         dependency = re.search(

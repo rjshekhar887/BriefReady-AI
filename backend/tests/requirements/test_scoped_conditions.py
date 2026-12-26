@@ -165,3 +165,57 @@ def test_cross_document_single_word_collision_stays_isolated():
         )
     with pytest.raises(ContractValidationError):
         verify_semantic_support("Include login.", "Include login. Do not include login.", "deliverable", "confirmed", "Include login. Do not include login.", "functionality")
+
+
+@pytest.mark.parametrize("confirmed_req,runtime_rule,scope_cond", [
+    (
+        "We are commissioning a multi-department facility booking platform to replace spreadsheets.",
+        "When a booking is cancelled less than 24 hours before start time, facilities staff must receive an alert.",
+        "If budget allows, we will add SMS alerts.",
+    ),
+    (
+        "Customers need a real-time order fulfillment dashboard showing pending shipments and returns.",
+        "If a high-priority shipment stays unpacked for more than 12 business hours, the warehouse portal should flag it.",
+        "If management approves, include multi-currency billing.",
+    ),
+    (
+        "Nurses must view patient triage queues filtered by ward, urgency level, and attending physician.",
+        "When a triage score increases to critical, the system must automatically notify the on-call physician.",
+        "If time permits, build a dark mode theme.",
+    ),
+])
+def test_cross_paragraph_runtime_rules_vs_scope_conditions(confirmed_req, runtime_rule, scope_cond):
+    source = "\n\n".join([confirmed_req, runtime_rule, scope_cond])
+    # Unrelated confirmed requirement is not poisoned by a runtime when/if rule in another paragraph.
+    verify_semantic_support(confirmed_req, confirmed_req, "deliverable", "confirmed", source, "functionality")
+    # Runtime rule itself is valid when preserved verbatim with its condition.
+    verify_semantic_support(runtime_rule, runtime_rule, "deliverable", "confirmed", source, "functionality")
+    # Stripping the runtime 'if'/'when' condition must fail validation.
+    stripped = runtime_rule.split(",", 1)[1].strip() if "," in runtime_rule else runtime_rule
+    if re_has_if_or_when(runtime_rule):
+        with pytest.raises(ContractValidationError):
+            verify_semantic_support(stripped, runtime_rule, "deliverable", "confirmed", source, "functionality")
+    # Genuine scope-conditional clauses must ALWAYS fail if confirmed.
+    with pytest.raises(ContractValidationError):
+        verify_semantic_support(scope_cond, scope_cond, "deliverable", "confirmed", source, "functionality")
+
+
+def re_has_if_or_when(text: str) -> bool:
+    return text.lower().startswith(("if ", "when "))
+
+
+def test_be_able_to_does_not_collide_with_optional_in_other_paragraph():
+    browse = "Students, faculty, and external guests must be able to browse auditoriums, labs, and conference rooms."
+    optional_clause = "Requesters should be able to add optional equipment bundles from a managed inventory catalog."
+    source = browse + "\n\n" + optional_clause
+    verify_semantic_support(browse, browse, "deliverable", "confirmed", source, "functionality")
+    # Confirming an optional feature while stripping 'optional' must still fail.
+    with pytest.raises(ContractValidationError):
+        verify_semantic_support(
+            "Requesters should be able to add equipment bundles from a managed inventory catalog.",
+            optional_clause,
+            "deliverable",
+            "confirmed",
+            source,
+            "functionality",
+        )

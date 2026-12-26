@@ -71,7 +71,7 @@ GENERIC = _content_tokens(
 def feature_subject(text: str) -> str:
     """Remove status wording from model labels, never from evidence or client answers."""
     optional = re.fullmatch(
-        r"we (?:might|may) (?:need|want) ([\w -]+), but (?:that|this|it) "
+        r"we (?:might|may) (?:need|want|add|include|introduce|support) ([\w -]+?)(?:\s+later)?,\s+but (?:that|this|it) "
         r"has not (?:yet )?been (?:finalized|decided|confirmed)\.?",
         text.strip(), re.IGNORECASE,
     )
@@ -163,7 +163,15 @@ def _tentative_prompt(item: Requirement) -> str | None:
         (item.evidence or "").strip().removesuffix("."),
         re.IGNORECASE,
     )
-    if clause and label.casefold() in (clause[0].casefold(), clause[1].casefold()):
+    if (
+        clause
+        and label.casefold() in (clause[0].casefold(), clause[1].casefold())
+        and not re.search(
+            r",\s+but (?:that|this|it) has not (?:yet )?been (?:finalized|decided|confirmed)$",
+            clause[0],
+            re.IGNORECASE,
+        )
+    ):
         return f"Should we {clause[1]}?"
     considering = re.fullmatch(r"we are considering ([\w -]+)", label, re.IGNORECASE)
     if considering:
