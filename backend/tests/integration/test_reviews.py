@@ -322,6 +322,112 @@ def test_explicit_hosting_variants(answer):
     assert review(COLLEGE, {"Q-002": answer}).decisions[1].status == "resolved"
 
 
+def test_compound_question_does_not_repeat_separately_asked_decisions():
+    source = "The hosting provider, maintenance responsibilities and support period remain open."
+    base = COLLEGE.model_copy(deep=True)
+    base.original_request += " " + source
+    base.requirements.unclear.append(
+        base.requirements.unclear[0].model_copy(
+            update={
+                "id": "REQ-011",
+                "category": "technical",
+                "text": source,
+                "evidence": source,
+                "reason": "Operational details remain open.",
+            }
+        )
+    )
+    for rid, category, subject in [
+        ("REQ-012", "responsibility", "Maintenance responsibilities"),
+        ("REQ-013", "timeline", "Support period"),
+    ]:
+        base.requirements.missing.append(
+            base.requirements.missing[0].model_copy(
+                update={"id": rid, "category": category, "text": subject, "reason": "Not specified."}
+            )
+        )
+    first = review(base, {})
+    for subject in ("maintenance responsibilities", "support period"):
+        assert sum(subject in q.text.lower() for q in first.questions) == 1
+    hosting = next(q for q in first.questions if "REQ-011" in q.requirement_ids)
+    assert hosting.text == "Which hosting platform should we use?"
+    updated = review(base, {hosting.id: "Use AWS"})
+    assert updated.traces == first.traces
+    assert updated.questions == [q for q in first.questions if q.id != hosting.id]
+    assert {r.id for r in updated.requirements.missing} >= {"REQ-012", "REQ-013"}
+    assert len(updated.assessment.risks) == len(first.assessment.risks) - 1
+
+
+@pytest.mark.parametrize(
+    "label,expected",
+    [
+        ("the scanner model is undecided", "Could you specify the scanner model?"),
+        ("the routing provider has not been decided", "Could you specify the routing provider?"),
+        ("The backup retention period needs confirmation", "Could you specify the backup retention period?"),
+        ("the alert rules and limits remain open", "Could you specify the alert rules and limits?"),
+    ],
+)
+def test_unsettled_setting_does_not_reopen_feature_scope(label, expected):
+    base = COLLEGE.model_copy(deep=True)
+    item = base.requirements.unclear[0]
+    base.original_request = base.original_request.replace(item.evidence, label)
+    item.category = "technical"
+    item.text = item.evidence = label
+    initial = review(base, {})
+    q = next(q for q in initial.questions if item.id in q.requirement_ids)
+    assert q.text == expected
+    assert review(base, {q.id: "Include the scanner model."}).requirements == base.requirements
+
+
+@pytest.mark.parametrize(
+    "label,expected",
+    [
+        ("We might add live chat if funding permits.", "Should we add live chat if funding permits?"),
+        ("We may add offline access later.", "Should we add offline access later?"),
+        ("We are considering audio guides.", "Should we include audio guides in the initial release?"),
+        ("We might add SMS reminders.", "Should we add SMS reminders?"),
+    ],
+)
+def test_tentative_clause_is_not_repeated_as_a_feature_name(label, expected):
+    base = COLLEGE.model_copy(deep=True)
+    item = base.requirements.unclear[0]
+    base.original_request = base.original_request.replace(item.evidence, label)
+    item.text = item.evidence = label
+    result = review(base, {})
+    q = next(q for q in result.questions if item.id in q.requirement_ids)
+    assert q.text == expected
+    assert result.requirements == base.requirements
+    assert review(base, {q.id: "Maybe, if approved."}).requirements == base.requirements
+
+
+@pytest.mark.parametrize(
+    "category,label,quote,expected",
+    [
+        (
+            "functionality",
+            "Support coupons if funds permit.",
+            "We might support coupons if funds permit.",
+            "Should we support coupons if funds permit?",
+        ),
+        (
+            "content",
+            "Spanish support may be added depending on the remaining budget.",
+            "Spanish support may be added depending on the remaining budget.",
+            "Should we add Spanish support if the remaining budget allows?",
+        ),
+    ],
+)
+def test_conditional_scope_questions_preserve_the_condition(category, label, quote, expected):
+    base = COLLEGE.model_copy(deep=True)
+    item = base.requirements.unclear[0]
+    base.original_request = base.original_request.replace(item.evidence, quote)
+    item.category, item.text, item.evidence = category, label, quote
+    result = review(base, {})
+    q = next(q for q in result.questions if item.id in q.requirement_ids)
+    assert q.text == expected
+    assert review(base, {q.id: "If the budget allows."}).requirements == base.requirements
+
+
 def test_ownership_is_separate_from_hosting_platform():
     base = COLLEGE.model_copy(deep=True)
     base.requirements.missing.append(
