@@ -127,7 +127,9 @@ def journey(browser, width):
     for phrase in [
         QR,
         HOST,
-        COLLEGE["original_request"],
+        # Chromium returns native clipboard newlines (CRLF on Windows).
+        # Keep the comparison exact, including every paragraph separator.
+        COLLEGE["original_request"].replace("\n", os.linesep),
         "100/100",
         "REQ-009",
         "[resolved]",
