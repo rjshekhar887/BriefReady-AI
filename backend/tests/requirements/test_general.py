@@ -89,7 +89,9 @@ async def test_targeted_patch(unrelated):
             if self.calls == 1:
                 return raw(item(first), item("Show prices and addresses", "deliverable", second))
             assert "ONLY corrections" in user
-            return raw(dict(item(first), category="scope"), item(first if unrelated else second))
+            return raw(
+                item("List houses", e=first + " " + second), item(first if unrelated else second)
+            )
 
     p = Provider()
     if unrelated:
