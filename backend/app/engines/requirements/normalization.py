@@ -50,10 +50,10 @@ class RawRequirementGroups(BaseModel):
 # Decompose only explicit scope with a separate, explicitly open decision.
 # Source slices are always checked against the complete request below.
 _SCOPE_AND_DETAILS = re.compile(
-    r"(?:^|(?<=[.!?])\s+|\n\n)(?P<scope>(?:we (?:need|require|must have) [^,.;!?\n]{2,100}"
+    r"(?:^|(?<=[.!?])\s+|\n\n)(?P<scope>(?:(?:we (?:need|require|must have|expect (?:the |our )?[\w -]{1,45} to provide)|(?:the [\w -]+ should be available|integrate)) [^,.;!?\n]{2,100}"
     r"|[^,.;!?\n]{2,100} (?:is|are) (?:mandatory|required|essential)))"
-    r",?\s+(?:but|while|although|yet)\s+(?P<details>[^.!?;\n]{2,240}?"
-    r"(?:(?:has|have) not (?:yet )?been (?:decided|finalized|defined|specified)"
+    r",?\s+(?:but|while|although|yet)\s+(?P<details>[^.!?;\n]{0,240}?"
+    r"(?:(?:has|have) not (?:yet )?been (?:decided|finalized|defined|specified|confirmed)|we have not (?:yet )?defined [^.!?;\n]{2,160}"
     r"|(?:is|are|remain|remains) (?:undecided|unspecified|open|unconfirmed)))"
     r"(?=[.!?]|$)",
     re.IGNORECASE,
@@ -64,13 +64,25 @@ def _separate_requested_features(parsed: RawRequirementGroups, source: str) -> N
     for match in _SCOPE_AND_DETAILS.finditer(source):
         scope, details = match["scope"], match["details"]
         if re.search(
-            r"\b(?:no|not|maybe|optional|possible|future|to|if|without|fewer|less|unless|"
+            r"\b(?:no|not|maybe|optional|possible|future|to(?! provide\b)|if|without|fewer|less|unless|"
             r"approval|whether|depending|except|only|might|may|could|subject|pending)\b",
             scope,
             re.I,
         ):
             continue
         sentence = source[match.start("scope") : match.end("details")]
+        # A label naming the requested scope alone may hide the open detail.
+        for item in parsed.unclear:
+            if (
+                item.kind == "decision"
+                and item.evidence in (sentence, sentence + ".", scope)
+                and item.evidence in source
+                and item.text.lower().rstrip(".") in scope.lower()
+                and item.text.lower().rstrip(".") not in details.lower()
+                and "conflict" not in item.reason.lower()
+            ):
+                item.text = item.evidence = details
+                item.reason = "Details explicitly undecided."
         atoms = ((scope, "confirmed", "deliverable"), (details, "unclear", "decision"))
         # Split whole-sentence labels without altering any other claim.
         for name in ("confirmed", "unclear"):

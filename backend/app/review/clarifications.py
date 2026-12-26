@@ -198,7 +198,20 @@ def questions_for(base: AnalysisResult) -> list[Decision]:
         # Ask for the unsettled settings instead of re-opening confirmed scope.
         if not _is_conflict(item):
             text = _detail_prompt(item.text, subjects) or _tentative_prompt(item) or text
+            quote = item.evidence or ""
+            if not _tentative_prompt(item) and re.search(r"\b(?:provided|only (?:be included )?if|depending on|subject to)\b", quote, re.I):
+                text = f"How should we handle this condition — “{quote}”?"
+            elif re.search(r"\b(?:have|has) not (?:yet )?been confirmed\b", item.text, re.I):
+                text = f"Can you confirm the outstanding details — “{item.text}”?"
         decisions.append(Decision(**{**q.model_dump(), "text": text}))
+    # A known base budget can suppress distinct open funding decisions in v1.
+    asked = {rid for q in decisions for rid in q.requirement_ids}
+    for rid, item in items.items():
+        if rid not in asked and item.category == "budget":
+            decisions.append(Decision(
+                id=f"Q-{len(decisions)+1:03d}", priority="high", requirement_ids=[rid],
+                text=f"What funding is approved for “{item.text}”?",
+            ))
     return decisions
 
 

@@ -74,3 +74,25 @@ def test_independent_scope(actor, action, proposal, mode):
     assert {q.text for q in result.questions} == {r.action for r in result.assessment.risks}
     with pytest.raises(ContractValidationError):
         verify(tentative, source)
+
+
+def test_budget_without_separator():
+    base = "Initial budget is €85,000"
+    extra = "a possible additional €10,000 subject to board approval"
+    source = f"{base} with {extra}."
+    verify(base, source)
+    with pytest.raises(ContractValidationError):
+        verify(extra, source)
+
+
+def test_mixed_commitments():
+    source = (Path(__file__).parent / "fixtures/hospital.txt").read_text().strip()
+    spans = [source.split("\n\n")[i].rstrip(".").split(", but ") for i in (7, 12, 15)]
+    raw = dict(confirmed=[], missing=[], unclear=[dict(
+        text=spans[0][0], evidence=spans[0][0], category="technical",
+        kind="decision", reason="Details unknown",
+    )])
+    groups = normalize_extraction(raw, source).requirements
+    for scope, detail in spans:
+        assert scope in [r.evidence for r in groups.confirmed]
+        assert detail in [r.evidence for r in groups.unclear]
