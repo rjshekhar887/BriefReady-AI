@@ -1,0 +1,21 @@
+We need a comprehensive hotel booking and management platform using React, FastAPI, and PostgreSQL.
+
+Customers should be able to create accounts, search hotels, filter rooms by price and availability, make reservations, and receive email confirmations.
+
+Hotel managers must be able to update room availability, manage reservations, and export monthly booking reports as CSV files. Only administrators may modify room prices and approve refunds.
+
+If a guest changes their booking dates, the system must automatically refresh room availability. If a selected room is unavailable, the system must display alternative rooms. Do not confirm a reservation until availability has been verified.
+
+Our maximum budget is ₹1,20,000. The initial release must be delivered by April 30, 2027. However, our marketing team expects the complete platform to launch by April 15, 2027. These dates have not been reconciled.
+
+We will provide hotel descriptions, room photographs, branding assets, and existing customer data.
+
+We might include AI-powered hotel recommendations, but this has not been finalized. Airport transfer booking may be added later if the remaining budget permits. Multilingual support requires management approval.
+
+Do not include online payment processing, native mobile applications, live chat, or loyalty reward programs in the initial release.
+
+The platform must support at least 500 concurrent users, encrypt sensitive customer information, and maintain audit logs for administrative actions.
+
+Customers should receive cancellation confirmations automatically when their reservations are cancelled. If a customer cancels within 24 hours of check-in, the system must notify the hotel manager.
+
+We prefer AWS for hosting, but the final hosting provider has not been approved. The refund policy, data retention period, and post-launch maintenance responsibilities have not been decided.

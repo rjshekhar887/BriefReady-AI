@@ -16,6 +16,7 @@ from app.engines.requirements.provider import OpenAICompatibleProvider
 from app.schemas.models import ProjectResult
 
 LMS = json.loads((Path(__file__).parent / "fixtures/lms.json").read_text())["request_text"]
+HOTEL = (Path(__file__).parent / 'fixtures/hotel-production.txt').read_text().rstrip('\n')
 sections = LMS.split("\n\n")
 
 
@@ -44,6 +45,36 @@ def extraction():
         ],
         missing=[],
     )
+
+
+def hotel_extraction():
+    paragraphs = HOTEL.split('\n\n')
+    confirmed = [item(p, kind='constraint') for i, p in enumerate(paragraphs)
+                 if i not in {4, 6, 7, 10}]
+    budget, timeline = paragraphs[4].split(' The initial', 1)
+    confirmed.append(item(budget, kind='constraint'))
+    confirmed.append(item(paragraphs[7], kind='exclusion'))
+    return dict(confirmed=confirmed, unclear=[
+        item('Conflict — The initial' + timeline, 'The initial' + timeline, 'decision'),
+        item(paragraphs[6], kind='decision'),
+        item(paragraphs[10], kind='decision'),
+    ], missing=[])
+
+
+def test_hotel_complete_quotes_preserve_material_source():
+    result = normalize_extraction(hotel_extraction(), HOTEL)
+    validate_analysis(result, HOTEL)
+    requirements = result.requirements.confirmed + result.requirements.unclear
+    assert all(r.evidence in HOTEL for r in requirements)
+    assert all(any(sentence in r.evidence for r in requirements)
+               for paragraph in HOTEL.split('\n\n')
+               for sentence in paragraph.split('. ') if sentence)
+    exclusions = [r for r in result.requirements.confirmed if r.kind == 'exclusion']
+    assert len(exclusions) == 1
+    assert all(x in exclusions[0].evidence for x in (
+        'online payment processing', 'native mobile applications', 'live chat', 'loyalty reward programs'))
+    assert any('April 30' in r.evidence and 'April 15' in r.evidence
+               for r in result.requirements.unclear)
 
 
 def test_exact_lms_repeated_feature_and_unrelated_channel():
@@ -181,6 +212,29 @@ async def test_recovery_exhaustion(problem, count, code):
     with pytest.raises(AppError) as exc:
         await run(iter([problem] * 3), calls)
     assert exc.value.code == code and len(calls) == count
+
+
+@pytest.mark.asyncio
+async def test_repair_can_expose_a_new_failure_without_losing_valid_items():
+    first = extraction()
+    first['unclear'][0] = item('attendance tracking', 'Student attendance tracking is mandatory.')
+    second = extraction()
+    second['unclear'][0] = item('unsupported invented attendance tracking', sections[9], 'decision')
+    calls = []
+    result = await run(iter(map(json.dumps, [first, second, extraction()])), calls)
+    assert len(calls) == 3
+    assert result.requirements.confirmed[0].text == 'online examinations'
+    assert any(r.evidence == sections[9] for r in result.requirements.unclear)
+
+
+@pytest.mark.asyncio
+async def test_identical_semantic_failure_stops_without_third_call():
+    raw = extraction()
+    raw['unclear'][0] = item('attendance tracking', 'Student attendance tracking is mandatory.')
+    calls = []
+    with pytest.raises(AppError):
+        await run(iter([json.dumps(raw)] * 3), calls)
+    assert len(calls) == 2
 
 
 def test_split_explicit_feature_from_unsettled_details():
