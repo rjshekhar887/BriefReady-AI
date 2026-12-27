@@ -115,7 +115,7 @@ def _separate_requested_features(parsed: RawRequirementGroups, source: str) -> N
             items = getattr(parsed, group)
             # A contextual label can include the integration name from scope.
             if group == "unclear":
-                subject = re.split(r"\s+(?:has|have|is|are|remain|remains)\s+", details, 1)[0]
+                subject = re.split(r"\s+(?:has|have|is|are|remain|remains)\s+", details, maxsplit=1)[0]
                 words = _content_tokens(subject.lower()) - {"its", "the"}
                 if len(words) >= 2 and any(
                     item.evidence in (sentence, sentence + ".")
