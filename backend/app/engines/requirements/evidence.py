@@ -795,7 +795,10 @@ def _if_runtime_rule_preserved_in_text(
     normalized = _normalize_apostrophes(source_clause).lower()
     if not _is_runtime_behavioral_clause(normalized):
         return False
-    if not _RUNTIME_RULE_VERB.search(normalized):
+    if not _RUNTIME_RULE_VERB.search(normalized) and not re.search(
+        r",\s*(?:then\s+)?(?:refresh|notify|display|deny|prevent|send|update|record|show)\b",
+        normalized,
+    ):
         return False
     if_match = re.search(r"\bif\s+([^,.;]+)", normalized)
     if not if_match:
@@ -891,6 +894,15 @@ def _has_exclusion_marker(value: str) -> bool:
 
 def _is_primary_exclusion_text(value: str) -> bool:
     normalized = _normalize_apostrophes(value).lower().strip()
+    # Prohibitions on operational actions are constraints, not removal of scope.
+    # Keep the negation available to the later source-support checks.
+    if re.search(
+        r"\b(?:do not|don't|must not|should not|cannot|can't|never)\s+"
+        r"(?:confirm|process|send|expose|allow|approve|access|disclose|delete|"
+        r"redeem|execute|store|transmit)\b",
+        normalized,
+    ):
+        return False
     if re.match(
         r"^(?:do\s+not|don't|does\s+not|must\s+not|should\s+not|cannot|can't|"
         r"no|never|without|exclude|excluding|avoid)\b",
