@@ -1,7 +1,7 @@
 # BriefReady AI
 
 **Clarity before you build.**  
-CodeUnited India 2026 · Round 3 candidate · [MIT License](LICENSE)
+CodeUnited India 2026 · Round 3 · [MIT License](LICENSE)
 
 BriefReady AI converts informal client requests into an evidence-grounded project brief, actionable deliverables and prioritized clarification questions. It separates confirmed commitments from unclear or missing decisions instead of silently inventing scope.
 
@@ -25,7 +25,7 @@ The React workspace uses POST /api/v2/analyze and POST /api/v2/regenerate. See /
 | Interactive API documentation | [Swagger UI](https://briefready-api-hkxg.onrender.com/docs) |
 | Release checks | [GitHub Actions](https://github.com/rjshekhar887/BriefReady-AI/actions/runs/51384770559) |
 
-The deployed application uses Vercel (frontend) and Render (backend). The tested application release is commit [ba6f95d](https://github.com/rjshekhar887/BriefReady-AI/commit/ba6f95d639a46da508a8c71bc7b964a4bd6d8014). The free backend may take longer to wake after inactivity; if the first analysis times out, wait for the health endpoint to respond and retry. Use synthetic requests rather than confidential client data.
+The deployed application uses Vercel (frontend) and Render (backend). Production currently runs release commit [c5e8f3c](https://github.com/rjshekhar887/BriefReady-AI/commit/c5e8f3cde6ae14071ecbe537452a1ec158417bdf) (Round 3 v2 endpoints live at `/api/v2/docs`). Branch `develop` ([7ec347a](https://github.com/rjshekhar887/BriefReady-AI/commit/7ec347a425906b681ca95c544545867ee654914e)) is ahead of `main` by merged PRs #28–#31 plus the `fix/round3-handover-polish` reliability updates. The free backend may take longer to wake after inactivity (~19s observed cold start); if the first analysis times out, wait for the health endpoint to respond and retry. Use synthetic requests rather than confidential client data.
 
 ## Problem and solution
 
@@ -62,19 +62,20 @@ We might need QR-based attendance tracking, but that has not been finalized.
 
 Expected: explicit features, technology, budget, deadline and responsibilities remain confirmed; online payments, live streaming and native apps are exclusions; QR-based attendance stays unclear. Hosting is not specified. The team successfully analyzed this exact 570-character request through the public production application on December 23, 2026. Wording and item counts can vary across live model responses.
 
-## Historical Round 2 release verification
+## Round 3 verification summary
 
 | Check | Result |
 | --- | --- |
-| Backend pytest (GitHub Actions) | 234 passed, 1 opt-in live smoke test skipped |
-| Frontend Vitest | 33 passed (4 test files) |
-| Python dependency and compilation checks | Passed |
-| TypeScript and Vite build | Passed |
+| Backend pytest (`fix/round3-handover-polish`) | 447 passed, 1 opt-in live smoke test skipped, 0 failed |
+| Frontend Vitest | 47 passed (6 test files) |
+| Playwright E2E (`e2e/journey.py`, local Chrome) | 8 scenarios passed (1366px, 390px, + 6 fixture scenarios; 0 model calls for regeneration; 0 favicon 404s) |
+| Python dependency and compilation checks | Passed (`pip check`, `compileall`) |
+| TypeScript and Vite build | Passed (`tsc -b`, `vite build`) |
 | Frozen v1 API contract | Covered by passing backend suite |
-| Live provider tests (team report) | Successful inputs from 100 to 9,938 characters; 10,001 rejected before provider call |
-| Original failing 570-character request | Previous 5/5 successes; latest local run 4/5 successes, one upstream timeout; production analysis succeeded |
+| Live Gemini matrix (local `develop` + fix branch) | 7/8 diverse baseline domains passed with `ev_ok=True`; post-fix matrix passed 6/6 with `ev_ok=True`: `near_limit_booking` (9,069 chars, HTTP 200 in `18.45s`, `calls=2`), `third_api_inventory` (3/3 HTTP 200 in `1.63–2.54s`), `mobile_healthcare_regen` (telehealth exclusion resolved `58→68`), and unseen `ecom_multi_section` (1,274 chars, HTTP 200 in `3.13s`) |
+| Live production acceptance (`c5e8f3c`) | Cold start `/health` 200 (18.57s); desktop `1366×900` passed (6.06s, regen `68→81`, copy OK); mobile `390×844` analyzed with live failover+repair (24.32s, `calls=3`, 0 overflow, copy OK); third API POST returned 502 on older `main` (re-tested 3/3 HTTP 200 locally on fix branch) |
 
-All four release workflows passed: [fix PR #7](https://github.com/rjshekhar887/BriefReady-AI/actions/runs/51384141312), [develop post-merge](https://github.com/rjshekhar887/BriefReady-AI/actions/runs/51384360097), [release PR #8](https://github.com/rjshekhar887/BriefReady-AI/actions/runs/51384550228), and [main post-merge](https://github.com/rjshekhar887/BriefReady-AI/actions/runs/51384770559). Automated CI uses controlled provider fixtures; live provider results are separate and are not a guarantee against future upstream outages.
+All automated CI runs use controlled provider fixtures; live provider results are separate and are not a guarantee against future upstream outages.
 
 ## Tech stack
 

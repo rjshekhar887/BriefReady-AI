@@ -71,7 +71,7 @@ GENERIC = _content_tokens(
 def feature_subject(text: str) -> str:
     """Remove status wording from model labels, never from evidence or client answers."""
     optional = re.fullmatch(
-        r"we (?:might|may) (?:need|want) ([\w -]+), but (?:that|this|it) "
+        r"we (?:might|may) (?:need|want|add|include|introduce|support) ([\w -]+?)(?:\s+later)?,\s+but (?:that|this|it) "
         r"has not (?:yet )?been (?:finalized|decided|confirmed)\.?",
         text.strip(), re.IGNORECASE,
     )
@@ -163,7 +163,15 @@ def _tentative_prompt(item: Requirement) -> str | None:
         (item.evidence or "").strip().removesuffix("."),
         re.IGNORECASE,
     )
-    if clause and label.casefold() in (clause[0].casefold(), clause[1].casefold()):
+    if (
+        clause
+        and label.casefold() in (clause[0].casefold(), clause[1].casefold())
+        and not re.search(
+            r",\s+but (?:that|this|it) has not (?:yet )?been (?:finalized|decided|confirmed)$",
+            clause[0],
+            re.IGNORECASE,
+        )
+    ):
         return f"Should we {clause[1]}?"
     considering = re.fullmatch(r"we are considering ([\w -]+)", label, re.IGNORECASE)
     if considering:
@@ -198,7 +206,20 @@ def questions_for(base: AnalysisResult) -> list[Decision]:
         # Ask for the unsettled settings instead of re-opening confirmed scope.
         if not _is_conflict(item):
             text = _detail_prompt(item.text, subjects) or _tentative_prompt(item) or text
+            quote = item.evidence or ""
+            if not _tentative_prompt(item) and re.search(r"\b(?:provided|only (?:be included )?if|depending on|subject to)\b", quote, re.I):
+                text = f"How should we handle this condition — “{quote}”?"
+            elif re.search(r"\b(?:have|has) not (?:yet )?been confirmed\b", item.text, re.I):
+                text = f"Can you confirm the outstanding details — “{item.text}”?"
         decisions.append(Decision(**{**q.model_dump(), "text": text}))
+    # A known base budget can suppress distinct open funding decisions in v1.
+    asked = {rid for q in decisions for rid in q.requirement_ids}
+    for rid, item in items.items():
+        if rid not in asked and item.category == "budget":
+            decisions.append(Decision(
+                id=f"Q-{len(decisions)+1:03d}", priority="high", requirement_ids=[rid],
+                text=f"What funding is approved for “{item.text}”?",
+            ))
     return decisions
 
 

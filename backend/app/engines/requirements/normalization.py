@@ -50,10 +50,10 @@ class RawRequirementGroups(BaseModel):
 # Decompose only explicit scope with a separate, explicitly open decision.
 # Source slices are always checked against the complete request below.
 _SCOPE_AND_DETAILS = re.compile(
-    r"(?:^|(?<=[.!?])\s+|\n\n)(?P<scope>(?:we (?:need|require|must have) [^,.;!?\n]{2,100}"
+    r"(?:^|(?<=[.!?])\s+|\n\n)(?P<scope>(?:(?:we (?:need|require|must have|expect (?:the |our )?[\w -]{1,45} to provide)|(?:the [\w -]+ should be available|integrate)) [^,.;!?\n]{2,100}"
     r"|[^,.;!?\n]{2,100} (?:is|are) (?:mandatory|required|essential)))"
-    r",?\s+(?:but|while|although|yet)\s+(?P<details>[^.!?;\n]{2,240}?"
-    r"(?:(?:has|have) not (?:yet )?been (?:decided|finalized|defined|specified)"
+    r",?\s+(?:but|while|although|yet)\s+(?P<details>[^.!?;\n]{0,240}?"
+    r"(?:(?:has|have) not (?:yet )?been (?:decided|finalized|defined|specified|confirmed)|we have not (?:yet )?defined [^.!?;\n]{2,160}"
     r"|(?:is|are|remain|remains) (?:undecided|unspecified|open|unconfirmed)))"
     r"(?=[.!?]|$)",
     re.IGNORECASE,
@@ -64,13 +64,39 @@ def _separate_requested_features(parsed: RawRequirementGroups, source: str) -> N
     for match in _SCOPE_AND_DETAILS.finditer(source):
         scope, details = match["scope"], match["details"]
         if re.search(
-            r"\b(?:no|not|maybe|optional|possible|future|to|if|without|fewer|less|unless|"
+            r"\b(?:no|not|maybe|optional|possible|future|to(?! provide\b)|if|without|fewer|less|unless|"
             r"approval|whether|depending|except|only|might|may|could|subject|pending)\b",
             scope,
             re.I,
         ):
             continue
         sentence = source[match.start("scope") : match.end("details")]
+        # A label naming the requested scope alone may hide the open detail.
+        for item in parsed.unclear:
+            if (
+                item.kind == "decision"
+                and item.evidence in (sentence, sentence + ".", scope)
+                and item.evidence in source
+                and item.text.lower().rstrip(".") in scope.lower()
+                and item.text.lower().rstrip(".") not in details.lower()
+                and "conflict" not in item.reason.lower()
+            ):
+                item.text = item.evidence = details
+                item.reason = "Details explicitly undecided."
+        for item in parsed.unclear:
+            if (
+                item.kind == "decision" and item.evidence
+                and item.evidence in source and item.evidence.rstrip(".") in sentence
+                and item.text.rstrip(".") == item.evidence.rstrip(".")
+                and item.text.rstrip(".") == "but " + details
+            ):
+                item.text = item.evidence = details
+            if (
+                item.text.rstrip(".") == details
+                and item.evidence in (sentence, sentence + ".")
+                and item.evidence in source
+            ):
+                item.evidence = details
         atoms = ((scope, "confirmed", "deliverable"), (details, "unclear", "decision"))
         # Split whole-sentence labels without altering any other claim.
         for name in ("confirmed", "unclear"):
@@ -87,11 +113,23 @@ def _separate_requested_features(parsed: RawRequirementGroups, source: str) -> N
                     record("split_details")
         for span, group, kind in atoms:
             items = getattr(parsed, group)
+            # A contextual label can include the integration name from scope.
+            if group == "unclear":
+                subject = re.split(r"\s+(?:has|have|is|are|remain|remains)\s+", details, maxsplit=1)[0]
+                words = _content_tokens(subject.lower()) - {"its", "the"}
+                if len(words) >= 2 and any(
+                    item.evidence in (sentence, sentence + ".")
+                    and words <= _content_tokens(item.text.lower())
+                    and _content_tokens(item.text.lower()) <= _content_tokens(sentence.lower())
+                    and item.kind == "decision"
+                    for item in items
+                ):
+                    continue
             if any(
                 item.evidence
-                and (span in item.evidence or item.evidence in span)
+                and (span in item.evidence or item.evidence.rstrip(".") in span)
                 and item.kind != "exclusion"
-                and item.text.lower().strip(".") in span.lower()
+                and item.text.lower().rstrip(".") in span.lower()
                 for item in items
             ):
                 continue
@@ -193,8 +231,57 @@ def _remove_echoes(decisions: list[Requirement]) -> None:
         record("duplicate_decision")
 
 
+_FUNDING = re.compile(
+    r"(?:^|(?<=[.!?])\s+)(?P<base>(?:our |the )?(?:initial |base )?budget is "
+    r"(?P<amount>[₹£€$]\d+(?:,\d+)*)),? with (?P<option>(?:a )?(?:possible|potential) "
+    r"additional [₹£€$]\d+(?:,\d+)* subject to [\w -]{1,60}approval)\.(?=\s|$)",
+    re.I,
+)
+
+
+def _split_funding(parsed: RawRequirementGroups, source: str) -> None:
+    """Separate a quoted base amount from a separately contingent increase."""
+    for match in _FUNDING.finditer(source):
+        base, option = match["base"], match["option"]
+        sentence = match[0].strip().rstrip(".")
+        for item in parsed.confirmed:
+            if (
+                item.kind != "constraint" or not item.evidence or item.evidence not in source
+                or item.evidence.rstrip(".") != sentence
+            ):
+                continue
+            label = item.text.rstrip(".")
+            if label == sentence or (match["amount"] in label and label in base):
+                item.text = item.evidence = base
+                item.reason = "Explicit base budget."
+                if not any(
+                    r.evidence and option in r.evidence and r.evidence in source
+                    for r in parsed.unclear
+                ):
+                    parsed.unclear.append(RawRequirement(
+                        category="budget", kind="decision", text=option, evidence=option,
+                        reason="Additional funding requires approval.",
+                    ))
+                record("split_details")
+
+
 def normalize_extraction(raw: dict, original_request: str) -> AnalysisResult:
     parsed = RawRequirementGroups.model_validate(raw)
+    # Retain explicitly contingent future additions omitted during extraction.
+    for match in re.finditer(
+        r"(?:^|(?<=[.!?])\s+)(Additional [\w -]{2,75} may be (?:introduced|added) "
+        r"later depending on [\w -]{2,75}\.)", original_request, re.I,
+    ):
+        option = match[1]
+        if not any(
+            r.evidence and (option in r.evidence or r.evidence in option)
+            for r in parsed.unclear + parsed.confirmed
+        ):
+            parsed.unclear.append(RawRequirement(
+                category="scope", kind="decision", text=option, evidence=option,
+                reason="Future addition depends on an explicit condition.",
+            ))
+    _split_funding(parsed, original_request)
     _separate_requested_features(parsed, original_request)
     _retain_unopposed_exclusions(parsed, original_request)
 

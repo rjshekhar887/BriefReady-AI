@@ -1,0 +1,37 @@
+We are a healthcare organization operating three hospitals and five outpatient clinics. We need a centralized hospital management platform to replace our existing spreadsheet-based workflows.
+
+The system must support patients, doctors, nurses, receptionists, hospital administrators and finance staff, with separate role-based access permissions.
+
+Patients should be able to book appointments, cancel or reschedule appointments, view prescriptions, access laboratory reports and receive appointment reminders through email and SMS.
+
+Doctors must be able to view patient medical histories, create digital prescriptions, request laboratory tests and manage their appointment schedules. Nurses should be able to update patient vitals and treatment records.
+
+Administrators require a dashboard displaying hospital occupancy, appointment statistics, doctor availability and departmental performance. Finance staff need billing records, downloadable invoices and monthly financial reports.
+
+Our initial budget is ₹12,00,000, with a possible additional ₹3,00,000 subject to management approval. The first production release must be available by April 30, 2027.
+
+The management team wants all three hospitals operational at launch. However, the IT department recommends launching at only one hospital initially and expanding after successful testing. No final rollout decision has been made.
+
+We require integration with our existing laboratory management software, but its API documentation and integration capabilities have not yet been confirmed.
+
+The platform must support at least 5,000 concurrent users, maintain audit logs and encrypt sensitive patient information both in transit and at rest.
+
+We would prefer biometric authentication for hospital employees, provided the necessary hardware is affordable. Otherwise, standard password-based authentication with two-factor authentication should be considered.
+
+An AI-powered symptom assessment assistant would be useful, but it should only be included if sufficient budget and regulatory approval are available. It must not provide independent medical diagnoses.
+
+The CEO has requested online payments at launch, while the finance department has explicitly requested that online payments be postponed until Phase 2. This disagreement remains unresolved.
+
+The system should be available 24/7 with minimal downtime, but we have not defined an uptime SLA, disaster recovery targets or acceptable data loss limits.
+
+Patient records from the last five years must be migrated. However, the quality, format and total volume of existing records are unknown.
+
+The platform should support English, Hindi and Kannada. Additional languages may be introduced later depending on patient demand.
+
+We expect the development vendor to provide training and post-launch support, but the duration, responsibilities and support costs have not been finalized.
+
+Native mobile applications, ambulance tracking, pharmacy inventory management and insurance claim processing are explicitly excluded from Phase 1.
+
+The application should be modern, extremely fast, intuitive and compliant with all applicable healthcare and data protection regulations. The specific compliance standards and acceptance criteria will be determined during discussions with our legal team.
+
+We have not yet selected a cloud provider, finalized the hosting budget or assigned responsibility for infrastructure management.
