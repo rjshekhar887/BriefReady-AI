@@ -62,3 +62,12 @@ def test_explicit_exclusion_cannot_be_a_positive_deliverable():
     source = 'Do not include online payments.'
     with pytest.raises(ContractValidationError):
         verify_semantic_support(source, source, 'deliverable', 'confirmed', source, 'scope')
+
+
+@pytest.mark.parametrize('separator', [' ', '\n\n', '\n\nWe will provide branding assets.\n\n'])
+@pytest.mark.parametrize('feature', ['reporting', 'notifications', 'analytics'])
+def test_runtime_dependency_does_not_promote_unapproved_module(separator, feature):
+    rule = f'When {feature} runs, administrators must receive audit records.'
+    source = f'If management approves the {feature} module, include it in phase two.' + separator + rule
+    with pytest.raises(ContractValidationError, match='unapproved scope'):
+        verify_semantic_support(rule, rule, 'constraint', 'confirmed', source, 'constraint')

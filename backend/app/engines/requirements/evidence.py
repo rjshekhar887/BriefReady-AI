@@ -238,6 +238,18 @@ def verify_semantic_support(
         raise ContractValidationError("Requirement text has no supported content")
 
     clauses = list(_source_clauses(request_text))
+    if classification == 'confirmed':
+        for clause in clauses:
+            dependency = re.search(
+                r"\bif (?:management|stakeholders?|the client) approve(?:s)? (?:the )?([^,.;]+)",
+                clause, re.I,
+            )
+            if dependency:
+                feature = _content_tokens(dependency[1].lower()) - {'module', 'feature', 'functionality'}
+                if feature and feature <= target_tokens:
+                    raise ContractValidationError(
+                        'A runtime rule depends on explicitly unapproved scope'
+                    )
     related_clauses = [
         clause for clause in clauses
         if _content_tokens(_normalize_apostrophes(clause).lower()) & target_tokens
@@ -1012,6 +1024,17 @@ def _clause_conflicts_with_item(
     # If the clause overlaps the item's own quoted evidence, always check strictly.
     if clause_lower and (clause_lower in evidence_lower or evidence_lower in clause_lower):
         return True
+    if cue_pattern is _NEGATION_CUE:
+        # A scope boundary on an excluded feature is not a negation of the
+        # milestone itself. Compare objects before a trailing phase adjunct.
+        scope_boundary = re.search(
+            r"\b(?:in|from|for) (?:the )?(?:initial|first|second|final|next) "
+            r"(?:release|phase|version|milestone)\b", clause_lower,
+        )
+        if scope_boundary and not (
+            _content_tokens(clause_lower[:scope_boundary.start()]) & target_tokens
+        ):
+            return False
     cued_tokens = {
         tok for tok in target_tokens
         if _has_local_cue(clause, {tok}, cue_pattern)

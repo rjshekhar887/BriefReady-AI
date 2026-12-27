@@ -20,6 +20,8 @@ WEB = "http://127.0.0.1:4174"
 QR = "Yes, include QR-based attendance tracking in the initial release."
 HOST = "We will provide and manage the hosting account on AWS."
 SCENARIOS = [COLLEGE]
+SCENARIOS.append(json.loads((ROOT / 'backend/tests/requirements/fixtures/hotel-provider.json').read_text()))
+SCENARIOS.append(SCENARIOS[-1])  # Exercise the hotel fixture at both viewport sizes.
 for name in (
     "analysis-result",
     "analysis-complete",
@@ -151,8 +153,8 @@ def run():
         browser = pw.chromium.launch(executable_path=executable)
         for width in [1366, 390]:
             journey(browser, width)
-        for scenario in SCENARIOS[1:]:
-            page = browser.new_page()
+        for index, scenario in enumerate(SCENARIOS[1:]):
+            page = browser.new_page(viewport={'width': 390 if index == 0 else 1366, 'height': 850})
             page.goto(WEB)
             page.locator("#request-text").fill(scenario["original_request"])
             page.get_by_text("Analyze request", exact=True).click()
@@ -162,12 +164,13 @@ def run():
                 page.locator("mark").text_content()
                 == scenario["requirements"]["confirmed"][0]["evidence"]
             )
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             if "5 pages" in scenario["original_request"]:
                 assert "1 critical blocker" in page.locator("summary").inner_text()
             page.close()
         browser.close()
     assert len(calls) == len(SCENARIOS) + 1, calls
-    print("Passed 6 additional browser scenarios. No model calls for regeneration.")
+    print(f"Passed {len(SCENARIOS) - 1} additional browser scenarios. No model calls for regeneration.")
 
 
 if __name__ == "__main__":

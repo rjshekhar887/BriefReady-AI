@@ -1,0 +1,94 @@
+{
+  "original_request": "We need a comprehensive hotel booking and management platform using React, FastAPI, and PostgreSQL.\n\nCustomers should be able to create accounts, search hotels, filter rooms by price and availability, make reservations, and receive email confirmations.\n\nHotel managers must be able to update room availability, manage reservations, and export monthly booking reports as CSV files. Only administrators may modify room prices and approve refunds.\n\nIf a guest changes their booking dates, the system must automatically refresh room availability. If a selected room is unavailable, the system must display alternative rooms. Do not confirm a reservation until availability has been verified.\n\nOur maximum budget is ₹1,20,000. The initial release must be delivered by April 30, 2027. However, our marketing team expects the complete platform to launch by April 15, 2027. These dates have not been reconciled.\n\nWe will provide hotel descriptions, room photographs, branding assets, and existing customer data.\n\nWe might include AI-powered hotel recommendations, but this has not been finalized. Airport transfer booking may be added later if the remaining budget permits. Multilingual support requires management approval.\n\nDo not include online payment processing, native mobile applications, live chat, or loyalty reward programs in the initial release.\n\nThe platform must support at least 500 concurrent users, encrypt sensitive customer information, and maintain audit logs for administrative actions.\n\nCustomers should receive cancellation confirmations automatically when their reservations are cancelled. If a customer cancels within 24 hours of check-in, the system must notify the hotel manager.\n\nWe prefer AWS for hosting, but the final hosting provider has not been approved. The refund policy, data retention period, and post-launch maintenance responsibilities have not been decided.",
+  "requirements": {
+    "confirmed": [
+      {
+        "category": "functionality",
+        "kind": "constraint",
+        "text": "We need a comprehensive hotel booking and management platform using React, FastAPI, and PostgreSQL.",
+        "evidence": "We need a comprehensive hotel booking and management platform using React, FastAPI, and PostgreSQL.",
+        "reason": "From request"
+      },
+      {
+        "category": "functionality",
+        "kind": "constraint",
+        "text": "Customers should be able to create accounts, search hotels, filter rooms by price and availability, make reservations, and receive email confirmations.",
+        "evidence": "Customers should be able to create accounts, search hotels, filter rooms by price and availability, make reservations, and receive email confirmations.",
+        "reason": "From request"
+      },
+      {
+        "category": "functionality",
+        "kind": "constraint",
+        "text": "Hotel managers must be able to update room availability, manage reservations, and export monthly booking reports as CSV files. Only administrators may modify room prices and approve refunds.",
+        "evidence": "Hotel managers must be able to update room availability, manage reservations, and export monthly booking reports as CSV files. Only administrators may modify room prices and approve refunds.",
+        "reason": "From request"
+      },
+      {
+        "category": "functionality",
+        "kind": "constraint",
+        "text": "If a guest changes their booking dates, the system must automatically refresh room availability. If a selected room is unavailable, the system must display alternative rooms. Do not confirm a reservation until availability has been verified.",
+        "evidence": "If a guest changes their booking dates, the system must automatically refresh room availability. If a selected room is unavailable, the system must display alternative rooms. Do not confirm a reservation until availability has been verified.",
+        "reason": "From request"
+      },
+      {
+        "category": "functionality",
+        "kind": "constraint",
+        "text": "We will provide hotel descriptions, room photographs, branding assets, and existing customer data.",
+        "evidence": "We will provide hotel descriptions, room photographs, branding assets, and existing customer data.",
+        "reason": "From request"
+      },
+      {
+        "category": "functionality",
+        "kind": "constraint",
+        "text": "The platform must support at least 500 concurrent users, encrypt sensitive customer information, and maintain audit logs for administrative actions.",
+        "evidence": "The platform must support at least 500 concurrent users, encrypt sensitive customer information, and maintain audit logs for administrative actions.",
+        "reason": "From request"
+      },
+      {
+        "category": "functionality",
+        "kind": "constraint",
+        "text": "Customers should receive cancellation confirmations automatically when their reservations are cancelled. If a customer cancels within 24 hours of check-in, the system must notify the hotel manager.",
+        "evidence": "Customers should receive cancellation confirmations automatically when their reservations are cancelled. If a customer cancels within 24 hours of check-in, the system must notify the hotel manager.",
+        "reason": "From request"
+      },
+      {
+        "category": "functionality",
+        "kind": "constraint",
+        "text": "Our maximum budget is ₹1,20,000.",
+        "evidence": "Our maximum budget is ₹1,20,000.",
+        "reason": "From request"
+      },
+      {
+        "category": "functionality",
+        "kind": "exclusion",
+        "text": "Do not include online payment processing, native mobile applications, live chat, or loyalty reward programs in the initial release.",
+        "evidence": "Do not include online payment processing, native mobile applications, live chat, or loyalty reward programs in the initial release.",
+        "reason": "From request"
+      }
+    ],
+    "unclear": [
+      {
+        "category": "functionality",
+        "kind": "decision",
+        "text": "Conflict — The initial release must be delivered by April 30, 2027. However, our marketing team expects the complete platform to launch by April 15, 2027. These dates have not been reconciled.",
+        "evidence": "The initial release must be delivered by April 30, 2027. However, our marketing team expects the complete platform to launch by April 15, 2027. These dates have not been reconciled.",
+        "reason": "From request"
+      },
+      {
+        "category": "functionality",
+        "kind": "decision",
+        "text": "We might include AI-powered hotel recommendations, but this has not been finalized. Airport transfer booking may be added later if the remaining budget permits. Multilingual support requires management approval.",
+        "evidence": "We might include AI-powered hotel recommendations, but this has not been finalized. Airport transfer booking may be added later if the remaining budget permits. Multilingual support requires management approval.",
+        "reason": "From request"
+      },
+      {
+        "category": "functionality",
+        "kind": "decision",
+        "text": "We prefer AWS for hosting, but the final hosting provider has not been approved. The refund policy, data retention period, and post-launch maintenance responsibilities have not been decided.",
+        "evidence": "We prefer AWS for hosting, but the final hosting provider has not been approved. The refund policy, data retention period, and post-launch maintenance responsibilities have not been decided.",
+        "reason": "From request"
+      }
+    ],
+    "missing": []
+  }
+}
