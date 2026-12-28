@@ -48,6 +48,38 @@ class RawRequirementGroups(BaseModel):
     missing: list[RawRequirement]
 
 
+_TENTATIVE_SOURCE = re.compile(
+    r"\b(?:might|may|could|optional|preferred|if feasible|if approved|not finalized|not yet finalized|under consideration)\b",
+    re.I,
+)
+_EXCLUSION_SOURCE = re.compile(r"\b(?:do not|don't|exclude|excluded|out of scope|not include)\b", re.I)
+
+
+def _repair_misgrouped_confirmations(parsed: RawRequirementGroups) -> None:
+    """Safely coerce common model grouping mistakes before strict validation.
+
+    Long requests contain many tentative and excluded clauses. If the provider
+    places one of those clauses in ``confirmed``, deterministic normalization
+    can preserve the source without spending all repair calls on an impossible
+    semantic contract.
+    """
+    keep: list[RawRequirement] = []
+    for item in parsed.confirmed:
+        source = item.evidence or item.text
+        if _TENTATIVE_SOURCE.search(source):
+            item.kind = "decision"
+            item.reason = "The source marks this feature as tentative or optional."
+            parsed.unclear.append(item)
+        elif _EXCLUSION_SOURCE.search(source) and item.kind != "exclusion":
+            item.kind = "exclusion"
+            item.text = source
+            item.reason = "The source explicitly excludes this scope."
+            keep.append(item)
+        else:
+            keep.append(item)
+    parsed.confirmed[:] = keep
+
+
 # Decompose only explicit scope with a separate, explicitly open decision.
 # Source slices are always checked against the complete request below.
 _SCOPE_AND_DETAILS = re.compile(
@@ -268,6 +300,7 @@ def _split_funding(parsed: RawRequirementGroups, source: str) -> None:
 
 def normalize_extraction(raw: dict, original_request: str) -> AnalysisResult:
     parsed = RawRequirementGroups.model_validate(raw)
+    _repair_misgrouped_confirmations(parsed)
     # Retain explicitly contingent future additions omitted during extraction.
     for match in re.finditer(
         r"(?:^|(?<=[.!?])\s+)(Additional [\w -]{2,75} may be (?:introduced|added) "

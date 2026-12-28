@@ -668,6 +668,30 @@ def test_unclear_conflict_requires_evidence_for_both_polarities():
     assert result.requirements.unclear[0].evidence == same_clause
 
 
+def test_misgrouped_optional_confirmation_is_preserved_as_unclear():
+    request = "QR attendance is preferred but not finalized."
+    result = normalize_extraction(
+        _single_requirement(
+            "QR attendance",
+            request,
+            category="functionality",
+            kind="deliverable",
+        ),
+        request,
+    )
+    assert not result.requirements.confirmed
+    assert result.requirements.unclear[0].text == "QR attendance"
+
+
+def test_misgrouped_exclusion_confirmation_is_preserved_as_exclusion():
+    request = "Do not include online payments."
+    result = normalize_extraction(
+        _single_requirement("online payments", request),
+        request,
+    )
+    assert result.requirements.confirmed[0].kind == "exclusion"
+
+
 @pytest.mark.asyncio
 async def test_invalid_positive_extraction_repairs_to_explicit_exclusion():
     request = "Do not include payments."
