@@ -11,7 +11,7 @@ from app.schemas.models import AnalysisResult
 from fastapi.testclient import TestClient
 
 HERE = Path(__file__).parent
-COLLEGE = AnalysisResult.model_validate_json((HERE / "college.json").read_text())
+COLLEGE = AnalysisResult.model_validate_json((HERE / "college.json").read_text(encoding="utf-8"))
 QR = "Yes, include QR-based attendance tracking in the initial release."
 HOST = "We will provide and manage the hosting account on AWS."
 
