@@ -200,3 +200,31 @@ def test_fallback_echoes_do_not_double_count_the_same_decision(reverse):
     assert {r.text for r in result.requirements.unclear} == {
         "the alert thresholds remain open", "Conflict — " + dispute
     }
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (
+            "Airport transfer booking may be added later if the remaining budget permits.",
+            "Should we include airport transfer booking if the remaining budget permits?",
+        ),
+        (
+            "Multilingual support requires management approval.",
+            "Will management approve multilingual support?",
+        ),
+    ],
+)
+def test_conditional_feature_questions_are_clear_and_actionable(source, expected):
+    result = normalize_extraction(
+        {
+            "confirmed": [],
+            "unclear": [item(source, "decision", source)],
+            "missing": [],
+        },
+        source,
+    )
+    questions = generate_clarification_questions(result)
+
+    assert len(questions) == 1
+    assert questions[0].text == expected
