@@ -48,7 +48,7 @@ def test_milestone_exclusion_still_requires_both_sides(milestone):
 
 
 def test_hospital_evidence_scope():
-    source = (Path(__file__).parent / "fixtures/hospital.txt").read_text().strip()
+    source = (Path(__file__).parent / "fixtures/hospital.txt").read_text(encoding="utf-8").strip()
     paragraphs = source.split("\n\n")
     for label in [paragraphs[i] for i in (1, 2, 3, 4, 8)] + [
         "Our initial budget is ₹12,00,000",
@@ -120,7 +120,7 @@ def test_budget_without_separator():
 
 
 def test_mixed_commitments():
-    source = (Path(__file__).parent / "fixtures/hospital.txt").read_text().strip()
+    source = (Path(__file__).parent / "fixtures/hospital.txt").read_text(encoding="utf-8").strip()
     spans = [source.split("\n\n")[i].rstrip(".").split(", but ") for i in (7, 12, 15)]
     raw = dict(confirmed=[], missing=[], unclear=[dict(
         text=spans[0][0], evidence=spans[0][0], category="technical",

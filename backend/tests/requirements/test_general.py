@@ -18,7 +18,7 @@ def raw(*confirmed):
 
 
 @pytest.mark.parametrize(
-    "line", [line for f in folder.glob("*.txt") for line in f.read_text().splitlines()]
+    "line", [line for f in folder.glob("*.txt") for line in f.read_text(encoding="utf-8").splitlines()]
 )
 def test_domains(line):
     _, *parts = line.split("|")
@@ -52,7 +52,7 @@ def test_domains(line):
 
 
 def test_food():
-    s = json.loads((folder / "food.json").read_text())["request_text"]
+    s = json.loads((folder / "food.json").read_text(encoding="utf-8"))["request_text"]
     parts = s.split("\n\n")
     d = raw(*(item(parts[i]) for i in (0, 1, 2, 3, 4, 9, 10, 11)), item(parts[12], "exclusion"))
     d["unclear"] = [item("Conflict — online payments", "decision", parts[6])] + [
