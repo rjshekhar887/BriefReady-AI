@@ -705,6 +705,8 @@ def _question_text(
     if dimension == "budget.payment_schedule":
         return "What payment schedule should be followed?"
     if dimension == "budget.amount":
+        if "maintenance" in lowered and re.search(r"\b(?:post-launch|after launch|ongoing)\b", lowered):
+            return "Should post-launch maintenance costs be covered by the stated project budget or funded separately?"
         return "What is the project budget?"
     if dimension == "deployment.account_ownership":
         platform = _platform_name(confirmed)
