@@ -52,7 +52,11 @@ def _salvage_tentative_long_input(raw: dict, request_text: str, error: ContractV
     conditional rule. Short-input regressions and unrelated evidence failures
     remain fail-closed and still use the normal repair budget.
     """
-    if len(request_text) < 1000 or "conditional or optional" not in str(error).lower():
+    error_text = str(error).lower()
+    if len(request_text) < 1000 or not (
+        "conditional or optional" in error_text
+        or "positive confirmation conflicts" in error_text
+    ):
         return None
     if not isinstance(error, ItemFailures):
         return None
@@ -70,8 +74,14 @@ def _salvage_tentative_long_input(raw: dict, request_text: str, error: ContractV
     for index, item in enumerate(raw.get("confirmed", [])):
         if index in indexes or item.get("evidence") in targets:
             item = dict(item)
-            item["kind"] = "decision"
-            item["reason"] = "The source explicitly leaves this feature optional or conditional."
+            evidence = item.get("evidence") or ""
+            if re.match(r"^\s*(?:do not include|don't include|exclude|out of scope|not include)\b", evidence, re.I):
+                item["kind"] = "exclusion"
+                item["text"] = evidence.rstrip(" .,")
+                item["reason"] = "The source explicitly excludes this scope."
+            else:
+                item["kind"] = "decision"
+                item["reason"] = "The source explicitly leaves this feature optional or conditional."
             moved.append(item)
         else:
             remaining.append(item)
