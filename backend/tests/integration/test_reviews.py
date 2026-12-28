@@ -562,3 +562,119 @@ def test_might_add_later_not_finalized_exclusion_resolves():
     ambiguous = review(base, {"Q-001": "Maybe exclude telehealth later"})
     assert ambiguous.decisions[0].status == "unresolved"
     assert ambiguous.assessment.score == before.assessment.score
+
+
+SAMPLE3_CONFLICTS = (
+    "Build an online clothing store website. "
+    "Customers must be able to browse clothing products and place orders. "
+    "The marketing department requires exactly 5 pages. "
+    "The sales department requires exactly 8 pages for the initial launch. "
+    "Online payments through Razorpay are required at launch. "
+    "However, the finance department says Razorpay must be excluded from the initial release."
+)
+
+
+def sample3_conflict_base():
+    return AnalysisResult(
+        original_request=SAMPLE3_CONFLICTS,
+        requirements={
+            "confirmed": [
+                {
+                    "id": "REQ-001",
+                    "category": "functionality",
+                    "kind": "deliverable",
+                    "text": "Customers must be able to browse clothing products and place orders.",
+                    "evidence": "Customers must be able to browse clothing products and place orders.",
+                    "reason": "Explicit request.",
+                }
+            ],
+            "unclear": [
+                {
+                    "id": "REQ-002",
+                    "category": "scope",
+                    "kind": "decision",
+                    "text": "Conflict — exactly 5 pages versus exactly 8 pages",
+                    "evidence": "The marketing department requires exactly 5 pages. The sales department requires exactly 8 pages for the initial launch.",
+                    "reason": "Two incompatible page counts.",
+                },
+                {
+                    "id": "REQ-003",
+                    "category": "technical",
+                    "kind": "decision",
+                    "text": "Conflict — online payments through Razorpay are required at launch versus Razorpay must be excluded from the initial release",
+                    "evidence": "Online payments through Razorpay are required at launch. However, the finance department says Razorpay must be excluded from the initial release.",
+                    "reason": "Conflicting payment scope.",
+                },
+            ],
+            "missing": [],
+        },
+    )
+
+
+def sample3_question(result, requirement_id):
+    return next(q for q in result.decisions if requirement_id in q.requirement_ids)
+
+
+def signed_regeneration(client, base, signature, question_id, answer):
+    return client.post(
+        "/api/v2/regenerate",
+        json={
+            "base": base.model_dump(),
+            "signature": signature,
+            "answers": [{"question_id": question_id, "answer": answer}],
+        },
+    )
+
+
+def test_sample3_payment_conflict_question_is_specific(api):
+    base = sample3_conflict_base()
+    result = review(base, {})
+    question = sample3_question(result, "REQ-003")
+    assert question.text == (
+        "Should online payments through Razorpay be included in the initial release, or excluded?"
+    )
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected_kind"),
+    [
+        ("Include Razorpay online payments in the initial release.", "decision"),
+        ("Exclude Razorpay online payments from the initial release.", "exclusion"),
+    ],
+)
+def test_sample3_signed_payment_conflict_choices_resolve(api, answer, expected_kind):
+    client, _ = api
+    base = sample3_conflict_base()
+    initial = review(base, {})
+    question = sample3_question(initial, "REQ-003")
+
+    response = signed_regeneration(client, base, initial.signature, question.id, answer)
+
+    assert response.status_code == 200
+    result = response.json()
+    decision = next(d for d in result["decisions"] if d["id"] == question.id)
+    assert decision["status"] == "resolved"
+    assert decision["answer"] == answer
+    assert "REQ-003" not in {r["id"] for r in result["requirements"]["unclear"]}
+    resolved = next(r for r in result["requirements"]["confirmed"] if r["id"] == "REQ-003")
+    assert resolved["kind"] == expected_kind
+
+
+def test_sample3_short_page_answer_does_not_resolve_payment_conflict(api):
+    client, _ = api
+    base = sample3_conflict_base()
+    initial = review(base, {})
+    page_question = sample3_question(initial, "REQ-002")
+    payment_question = sample3_question(initial, "REQ-003")
+
+    response = signed_regeneration(
+        client, base, initial.signature, page_question.id, "5 pages"
+    )
+
+    assert response.status_code == 200
+    result = response.json()
+    decisions = {d["id"]: d for d in result["decisions"]}
+    assert decisions[page_question.id]["status"] == "resolved"
+    assert decisions[payment_question.id]["status"] == "unanswered"
+    assert "REQ-002" not in {r["id"] for r in result["requirements"]["unclear"]}
+    assert "REQ-003" in {r["id"] for r in result["requirements"]["unclear"]}
