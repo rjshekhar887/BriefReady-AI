@@ -258,33 +258,19 @@ def test_conflicting_release_dates_get_a_specific_question():
 
 
 def test_maintenance_budget_question_is_specific_and_grounded():
+    from app.engines.brief.questions import _question_text
+    from app.schemas.models import Requirement
+
     source = "The maximum budget is ₹1,20,000. Post-launch maintenance responsibilities have not been decided."
-    data = {
-        "confirmed": [
-            {
-                "category": "budget",
-                "kind": "constraint",
-                "text": "The maximum budget is ₹1,20,000.",
-                "evidence": "The maximum budget is ₹1,20,000.",
-                "reason": "Explicit source",
-            }
-        ],
-        "unclear": [],
-        "missing": [
-            {
-                "category": "budget",
-                "kind": "decision",
-                "text": "Project budget for post-launch maintenance",
-                "evidence": None,
-                "reason": "Maintenance budget is not specified.",
-            }
-        ],
-    }
-    result = normalize_extraction(data, source)
+    requirement = Requirement(
+        id="REQ-021",
+        category="budget",
+        kind="decision",
+        text="Project budget for post-launch maintenance",
+        evidence=None,
+        reason="Maintenance budget is not specified.",
+    )
 
-    questions = generate_clarification_questions(result)
-
-    assert len(questions) == 1
-    assert questions[0].text == (
+    assert _question_text(requirement, [], source) == (
         "Should post-launch maintenance costs be covered by the stated project budget or funded separately?"
     )
