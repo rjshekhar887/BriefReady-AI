@@ -13,6 +13,40 @@ def verify(label, source):
     verify_semantic_support(label, label, "deliverable", "confirmed", source, "functionality")
 
 
+def test_independent_conflicts_sharing_department_and_milestone():
+    pages = (
+        "The website must contain exactly 4 pages.\n\n"
+        "However, our marketing department requires 7 pages for the initial launch."
+    )
+    payments = (
+        "Online payments are mandatory. However, our finance department has requested "
+        "that online payments be excluded from the initial release."
+    )
+    source = pages + "\n\n" + payments
+    decisions = [
+        dict(text="Conflict — " + quote.replace("\n\n", " "), evidence=quote,
+             category=category, kind="decision", reason="Conflicting requests")
+        for quote, category in [(pages, "scope"), (payments, "functionality")]
+    ]
+    raw = dict(confirmed=[], unclear=decisions, missing=[])
+    result = review(normalize_extraction(raw, source), {})
+    assert result.assessment.blockers == 2
+    assert {r.evidence for r in result.requirements.unclear} == {pages, payments}
+    assert len({q.text for q in result.questions}) == 2
+
+
+@pytest.mark.parametrize("milestone", ["initial release", "next phase", "final version"])
+def test_milestone_exclusion_still_requires_both_sides(milestone):
+    required = "Email notifications are mandatory."
+    source = f"{required} However, email notifications must be excluded from the {milestone}."
+    with pytest.raises(ContractValidationError):
+        verify(required, source)
+    with pytest.raises(ContractValidationError, match="both opposing source contexts"):
+        verify_semantic_support(
+            "Conflict — " + required, required, "decision", "unclear", source, "functionality",
+        )
+
+
 def test_hospital_evidence_scope():
     source = (Path(__file__).parent / "fixtures/hospital.txt").read_text().strip()
     paragraphs = source.split("\n\n")

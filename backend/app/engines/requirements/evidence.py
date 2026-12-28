@@ -238,6 +238,18 @@ def verify_semantic_support(
         raise ContractValidationError("Requirement text has no supported content")
 
     clauses = list(_source_clauses(request_text))
+    if classification == 'confirmed':
+        for clause in clauses:
+            dependency = re.search(
+                r"\bif (?:management|stakeholders?|the client) approve(?:s)? (?:the )?([^,.;]+)",
+                clause, re.I,
+            )
+            if dependency:
+                feature = _content_tokens(dependency[1].lower()) - {'module', 'feature', 'functionality'}
+                if feature and feature <= target_tokens:
+                    raise ContractValidationError(
+                        'A runtime rule depends on explicitly unapproved scope'
+                    )
     related_clauses = [
         clause for clause in clauses
         if _content_tokens(_normalize_apostrophes(clause).lower()) & target_tokens
@@ -795,7 +807,10 @@ def _if_runtime_rule_preserved_in_text(
     normalized = _normalize_apostrophes(source_clause).lower()
     if not _is_runtime_behavioral_clause(normalized):
         return False
-    if not _RUNTIME_RULE_VERB.search(normalized):
+    if not _RUNTIME_RULE_VERB.search(normalized) and not re.search(
+        r",\s*(?:then\s+)?(?:refresh|notify|display|deny|prevent|send|update|record|show)\b",
+        normalized,
+    ):
         return False
     if_match = re.search(r"\bif\s+([^,.;]+)", normalized)
     if not if_match:
@@ -891,6 +906,15 @@ def _has_exclusion_marker(value: str) -> bool:
 
 def _is_primary_exclusion_text(value: str) -> bool:
     normalized = _normalize_apostrophes(value).lower().strip()
+    # Prohibitions on operational actions are constraints, not removal of scope.
+    # Keep the negation available to the later source-support checks.
+    if re.search(
+        r"\b(?:do not|don't|must not|should not|cannot|can't|never)\s+"
+        r"(?:confirm|process|send|expose|allow|approve|access|disclose|delete|"
+        r"redeem|execute|store|transmit)\b",
+        normalized,
+    ):
+        return False
     if re.match(
         r"^(?:do\s+not|don't|does\s+not|must\s+not|should\s+not|cannot|can't|"
         r"no|never|without|exclude|excluding|avoid)\b",
@@ -1000,6 +1024,21 @@ def _clause_conflicts_with_item(
     # If the clause overlaps the item's own quoted evidence, always check strictly.
     if clause_lower and (clause_lower in evidence_lower or evidence_lower in clause_lower):
         return True
+    if cue_pattern is _NEGATION_CUE:
+        # A scope boundary on an excluded feature is not a negation of the
+        # milestone itself. Compare objects before a trailing phase adjunct.
+        scope_boundary = re.search(
+            r"\b(?:in|from|for) (?:the )?(?:initial|first|second|final|next) "
+            r"(?:release|phase|version|milestone)\b", clause_lower,
+        )
+        if scope_boundary:
+            before_scope = clause_lower[:scope_boundary.start()].rstrip()
+            if not (_content_tokens(before_scope) & target_tokens):
+                return False
+            # A shared actor before the milestone can pass the overlap check.
+            # Check which words are negated without counting the milestone itself.
+            if scope_boundary.end() == len(clause_lower):
+                clause = before_scope
     cued_tokens = {
         tok for tok in target_tokens
         if _has_local_cue(clause, {tok}, cue_pattern)

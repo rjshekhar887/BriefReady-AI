@@ -161,6 +161,7 @@ async def _analyze_with_provider(
     validation_repairs_used = 0
     compatibility_retries_used = 0
     fallback_used = False
+    semantic_failures_seen = set()
 
     def time_for_retry() -> bool:
         return deadline is None or deadline - monotonic() > _MIN_REMAINING_SECONDS_FOR_RETRY
@@ -367,7 +368,15 @@ async def _analyze_with_provider(
                 str(error),
             )
             record("conflict" if "conflict" in str(error).lower() else "evidence")
-            if has_budget and validation_repairs_used < 1 and time_for_retry():
+            failure_signature = (
+                tuple(sorted((str(e), item.category) for e, item in error.failures))
+                if isinstance(error, ItemFailures)
+                else ((str(error), error.field_path or ""),)
+            )
+            progressing = failure_signature not in semantic_failures_seen
+            semantic_failures_seen.add(failure_signature)
+            can_repair = validation_repairs_used == 0 or isinstance(error, ItemFailures)
+            if has_budget and progressing and can_repair and validation_repairs_used < 2 and time_for_retry():
                 validation_repairs_used += 1
                 retry_reason = "validation"
                 validation_feedback = (
@@ -383,8 +392,10 @@ async def _analyze_with_provider(
                     "include the full 'Heading: ...' prefix verbatim in 'evidence'. "
                     "Keep text closely aligned with exact source words "
                     "(keep 'our team' rather than 'client team'), put conditional/optional items "
-                    "('may', 'could', 'maybe', 'if') in 'unclear', and use kind='exclusion' for "
-                    "items starting with 'avoid', 'never', or 'do not' (including security exclusions)."
+                    "('might', 'could', 'maybe', scope approval) in 'unclear'. Runtime triggers "
+                    "do not make required behavior optional. Operational prohibitions and permissions "
+                    "are constraints; only removal of functionality from scope is an exclusion. "
+                    "Preserve every trigger, exception and unresolved dependency."
                 )
                 if (
                     isinstance(error, ItemFailures)
