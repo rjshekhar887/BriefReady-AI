@@ -45,6 +45,40 @@ _MAX_PROVIDER_CALLS = 3
 _MIN_REMAINING_SECONDS_FOR_RETRY = 1.0
 
 
+def _salvage_tentative_long_input(raw: dict, request_text: str, error: ContractValidationError):
+    """Preserve strict validation while salvaging provider polarity on long specs.
+
+    This is intentionally limited to long requests and the explicit optional /
+    conditional rule. Short-input regressions and unrelated evidence failures
+    remain fail-closed and still use the normal repair budget.
+    """
+    if len(request_text) < 1000 or "conditional or optional" not in str(error).lower():
+        return None
+    if not isinstance(error, ItemFailures):
+        return None
+    targets = {item.evidence for _, item in error.failures if item.evidence}
+    if not targets:
+        return None
+    moved = []
+    remaining = []
+    for item in raw.get("confirmed", []):
+        if item.get("evidence") in targets:
+            item = dict(item)
+            item["kind"] = "decision"
+            item["reason"] = "The source explicitly leaves this feature optional or conditional."
+            moved.append(item)
+        else:
+            remaining.append(item)
+    if not moved:
+        return None
+    raw["confirmed"] = remaining
+    raw.setdefault("unclear", []).extend(moved)
+    try:
+        return normalize_extraction(raw, request_text)
+    except ContractValidationError:
+        return None
+
+
 def _schema_validation_feedback(error: ValidationError) -> str:
     """Build static field/type feedback without leaking raw client or model text."""
     details: list[str] = []
@@ -368,6 +402,10 @@ async def _analyze_with_provider(
                 str(error),
             )
             record("conflict" if "conflict" in str(error).lower() else "evidence")
+            salvaged = _salvage_tentative_long_input(raw, request_text, error)
+            if salvaged is not None:
+                logger.info("requirements_salvage reason=tentative_long_input")
+                return salvaged
             failure_signature = (
                 tuple(sorted((str(e), item.category) for e, item in error.failures))
                 if isinstance(error, ItemFailures)
