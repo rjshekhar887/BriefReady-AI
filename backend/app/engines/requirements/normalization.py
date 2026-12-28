@@ -15,6 +15,7 @@ from app.engines.requirements.evidence import (
     expand_exclusion_evidence,
     verify_exact_evidence,
     verify_missing_evidence,
+    verify_operational_gate_coverage,
     verify_semantic_support,
 )
 from app.schemas.models import AnalysisResult, Category, Kind, Requirement, RequirementGroups
@@ -375,6 +376,7 @@ def normalize_extraction(raw: dict, original_request: str) -> AnalysisResult:
     if failures:
         raise ItemFailures(failures, normalized)
 
+    verify_operational_gate_coverage(original_request, normalized["confirmed"])
     _remove_echoes(normalized["unclear"])
     for index, requirement in enumerate(
         normalized["confirmed"] + normalized["unclear"] + normalized["missing"], 1
