@@ -646,6 +646,15 @@ def _question_text(
     dimension = _decision_dimension(requirement)
 
     if dimension.startswith("conflict:"):
+        dates = list(dict.fromkeys(_DATE_PATTERN.findall(text)))
+        if len(dates) >= 2:
+            if re.search(r"\b(?:release|launch)\b", lowered):
+                topic = "release date"
+            elif re.search(r"\b(?:delivery|deadline)\b", lowered):
+                topic = "delivery date"
+            else:
+                topic = "date"
+            return f"Which {topic} should take precedence: {dates[0]} or {dates[1]}?"
         if "page" in lowered:
             counts = _page_counts(text)
             if len(counts) >= 2:
