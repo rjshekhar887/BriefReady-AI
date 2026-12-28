@@ -1913,3 +1913,69 @@ def test_committee_directory_does_not_collide_with_optional_committee_note():
         request,
     )
     assert len(result.requirements.confirmed) == 1
+
+
+GUARDED_RESERVATION_REQUEST = (
+    "Customers can create reservations. "
+    "Do not confirm a reservation until availability has been verified."
+)
+GUARDED_RESERVATION_EVIDENCE = (
+    "Do not confirm a reservation until availability has been verified."
+)
+
+
+def _guard_requirement(text, evidence, kind="constraint"):
+    return {
+        "category": "functionality",
+        "kind": kind,
+        "text": text,
+        "evidence": evidence,
+        "reason": "Preserve the source's operational rule.",
+    }
+
+
+def test_operational_confirmation_gate_is_not_a_reservation_exclusion():
+    result = normalize_extraction(extraction(confirmed=[
+        _guard_requirement(
+            "Customers can create reservations",
+            "Customers can create reservations.",
+            "deliverable",
+        ),
+        _guard_requirement(
+            "Reservations are confirmed only after availability has been verified",
+            GUARDED_RESERVATION_EVIDENCE,
+        ),
+    ]), GUARDED_RESERVATION_REQUEST)
+
+    assert len(result.requirements.confirmed) == 2
+
+
+def test_operational_confirmation_gate_must_not_be_omitted():
+    with pytest.raises(ContractValidationError, match="operational gate"):
+        normalize_extraction(extraction(confirmed=[
+            _guard_requirement(
+                "Customers can create reservations",
+                "Customers can create reservations.",
+                "deliverable",
+            ),
+        ]), GUARDED_RESERVATION_REQUEST)
+
+
+def test_operational_confirmation_gate_rejects_dropped_condition():
+    with pytest.raises(ContractValidationError, match="operational gate"):
+        normalize_extraction(extraction(confirmed=[
+            _guard_requirement(
+                "Reservations are confirmed",
+                GUARDED_RESERVATION_EVIDENCE,
+            ),
+        ]), GUARDED_RESERVATION_REQUEST)
+
+
+def test_operational_confirmation_gate_rejects_opposite_timing():
+    with pytest.raises(ContractValidationError):
+        normalize_extraction(extraction(confirmed=[
+            _guard_requirement(
+                "Reservations are confirmed before availability is verified",
+                GUARDED_RESERVATION_EVIDENCE,
+            ),
+        ]), GUARDED_RESERVATION_REQUEST)

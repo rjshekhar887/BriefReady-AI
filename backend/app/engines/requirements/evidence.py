@@ -7,6 +7,13 @@ from app.core.errors import ContractValidationError
 
 
 _TOKEN_PATTERN = re.compile(r"[a-z0-9]+(?:'[a-z]+)?", re.IGNORECASE)
+_OPERATIONAL_UNTIL_GATE = re.compile(
+    r"\b(?:do not|does not|must not|should not|never|cannot|can['’]t)\s+"
+    r"(?P<action>confirm|finalize|submit|send|publish|release|complete|approve|"
+    r"process|book|dispatch|notify|transfer|charge|refund)\b"
+    r"(?P<object>[^.;!?]*?)\s+until\s+(?P<condition>[^.;!?]+)",
+    re.IGNORECASE,
+)
 _CLAUSE_BOUNDARY = re.compile(
     r"\s+(?=with (?:a )?(?:possible|potential) additional\s+[€$£₹0-9])|,\s+(?=with (?:a )?(?:possible |potential )?additional\b)|[.!?;]+|\b(?:but|however|yet|although|whereas|while)\b",
     re.IGNORECASE,
@@ -282,7 +289,8 @@ def verify_semantic_support(
     ]
     conditional_contexts = [
         clause for clause in related_clauses
-        if _has_local_cue(clause, target_tokens, _CONDITIONAL_CUE)
+        if not _OPERATIONAL_UNTIL_GATE.search(clause)
+        and _has_local_cue(clause, target_tokens, _CONDITIONAL_CUE)
         and _clause_conflicts_with_item(
             clause,
             evidence_lower,
@@ -1011,6 +1019,69 @@ def _bigrams_around(value: str, token: str) -> set[tuple[str, str]]:
     return pairs
 
 
+def _operational_until_gate_state(clause_lower: str, text_lower: str) -> str | None:
+    """Classify an operational prohibition as a condition, not a feature exclusion."""
+    match = _OPERATIONAL_UNTIL_GATE.search(clause_lower)
+    if not match:
+        return None
+
+    action_patterns = {
+        "confirm": r"confirm(?:s|ed|ing)?",
+        "finalize": r"finaliz(?:e|es|ed|ing|ation)",
+        "submit": r"submi(?:t|ts|tted|tting|ssion)",
+        "send": r"send(?:s|ing)?",
+        "publish": r"publish(?:es|ed|ing)?",
+        "release": r"releas(?:e|es|ed|ing)",
+        "complete": r"complet(?:e|es|ed|ing|ion)",
+        "approve": r"approv(?:e|es|ed|ing|al)",
+        "process": r"process(?:es|ed|ing)?",
+        "book": r"book(?:s|ed|ing)?",
+        "dispatch": r"dispatch(?:es|ed|ing)?",
+        "notify": r"notif(?:y|ies|ied|ying)",
+        "transfer": r"transfer(?:s|red|ring)?",
+        "charge": r"charg(?:e|es|ed|ing)",
+        "refund": r"refund(?:s|ed|ing)?",
+    }
+    action = match.group("action").lower()
+    if not re.search(rf"\b{action_patterns[action]}\b", text_lower):
+        return "unrelated"
+
+    object_tokens = _content_tokens(match.group("object"))
+    text_tokens = _content_tokens(text_lower)
+    if not (object_tokens & text_tokens):
+        return "unrelated"
+
+    condition_tokens = _content_tokens(match.group("condition"))
+    if not condition_tokens <= text_tokens:
+        return "missing"
+
+    if re.search(r"\b(?:before|prior to|regardless of|without)\b", text_lower):
+        return "conflict"
+    if re.search(r"\b(?:after|once|when|following|provided that)\b", text_lower):
+        return "preserved"
+    if re.search(
+        rf"\b(?:do not|does not|must not|should not|never|cannot|can['’]t)\s+"
+        rf"{action_patterns[action]}\b[^.;!?]*?\buntil\b",
+        text_lower,
+    ):
+        return "preserved"
+    return "missing"
+
+
+def verify_operational_gate_coverage(request_text: str, confirmed: list) -> None:
+    """Require every explicit action-until-condition gate to survive extraction."""
+    source = _normalize_apostrophes(request_text).lower()
+    gates = [m.group() for m in _OPERATIONAL_UNTIL_GATE.finditer(source)]
+    for gate in gates:
+        if not any(
+            _operational_until_gate_state(gate, item.text.lower()) == "preserved"
+            for item in confirmed
+        ):
+            raise ContractValidationError(
+                "An explicit operational gate and its condition must be preserved"
+            )
+
+
 def _clause_conflicts_with_item(
     clause: str,
     evidence_lower: str,
@@ -1021,6 +1092,11 @@ def _clause_conflicts_with_item(
 ) -> bool:
     """Distinguish real feature conflicts from incidental single-word collisions."""
     clause_lower = _normalize_apostrophes(clause).lower().strip(" ,:\r\n\t")
+    gate_state = _operational_until_gate_state(clause_lower, text_lower)
+    if gate_state is not None:
+        # The gate constrains an action's timing; it does not exclude the
+        # underlying feature. Coverage is enforced separately at extraction level.
+        return gate_state == "conflict"
     # If the clause overlaps the item's own quoted evidence, always check strictly.
     if clause_lower and (clause_lower in evidence_lower or evidence_lower in clause_lower):
         return True
