@@ -57,12 +57,18 @@ def _salvage_tentative_long_input(raw: dict, request_text: str, error: ContractV
     if not isinstance(error, ItemFailures):
         return None
     targets = {item.evidence for _, item in error.failures if item.evidence}
-    if not targets:
+    indexes = {
+        int(exc.field_path.split(".")[-1])
+        for exc, _ in error.failures
+        if exc.field_path and exc.field_path.startswith("confirmed.")
+        and exc.field_path.split(".")[-1].isdigit()
+    }
+    if not targets and not indexes:
         return None
     moved = []
     remaining = []
-    for item in raw.get("confirmed", []):
-        if item.get("evidence") in targets:
+    for index, item in enumerate(raw.get("confirmed", [])):
+        if index in indexes or item.get("evidence") in targets:
             item = dict(item)
             item["kind"] = "decision"
             item["reason"] = "The source explicitly leaves this feature optional or conditional."
