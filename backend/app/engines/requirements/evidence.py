@@ -9,7 +9,7 @@ from app.core.errors import ContractValidationError
 _TOKEN_PATTERN = re.compile(r"[a-z0-9]+(?:'[a-z]+)?", re.IGNORECASE)
 _OPERATIONAL_UNTIL_GATE = re.compile(
     r"\b(?:do not|does not|must not|should not|never|cannot|can['’]t)\s+"
-    r"(?P<action>confirm|finalize|submit|send|publish|release|complete|approve|"
+    r"(?P<action>be marked|confirm|finalize|submit|send|publish|release|complete|approve|"
     r"process|book|dispatch|notify|transfer|charge|refund)\b"
     r"(?P<object>[^.;!?]*?)\s+until\s+(?P<condition>[^.;!?]+)",
     re.IGNORECASE,
@@ -87,7 +87,7 @@ _NEGATION_CUE = re.compile(
 _CONDITIONAL_CUE = re.compile(
     r"\b(?:maybe|perhaps|possibly|potentially|optional(?:ly)?|could|might|"
     r"may|if|unless|when|depending\s+on|subject\s+to|future|later|consider(?:ing)?|"
-    r"suggest(?:s|ed)?|propos(?:e|ed)|only\s+if)\b",
+    r"suggest(?:s|ed)?|propos(?:e|ed)|preferred|under\s+consideration|only\s+if)\b",
     re.IGNORECASE,
 )
 _PROMPT_INJECTION_CUE = re.compile(
@@ -788,7 +788,7 @@ _NON_OPTIONAL_CONDITIONAL_CUE = re.compile(
 _NON_WHEN_CONDITIONAL_CUE = re.compile(
     r"\b(?:maybe|perhaps|possibly|potentially|optional(?:ly)?|could|might|may|"
     r"if|unless|depending\s+on|subject\s+to|future|later|consider(?:ing)?|"
-    r"suggest(?:s|ed)?|propos(?:e|ed)|only\s+if)\b",
+    r"suggest(?:s|ed)?|propos(?:e|ed)|preferred|under\s+consideration|only\s+if)\b",
     re.IGNORECASE,
 )
 
@@ -918,7 +918,7 @@ def _is_primary_exclusion_text(value: str) -> bool:
     # Keep the negation available to the later source-support checks.
     if re.search(
         r"\b(?:do not|don't|must not|should not|cannot|can't|never)\s+"
-        r"(?:confirm|process|send|expose|allow|approve|access|disclose|delete|"
+        r"(?:be marked|confirm|process|send|expose|allow|approve|access|disclose|delete|"
         r"redeem|execute|store|transmit)\b",
         normalized,
     ):
@@ -1026,6 +1026,7 @@ def _operational_until_gate_state(clause_lower: str, text_lower: str) -> str | N
         return None
 
     action_patterns = {
+        "be marked": r"be marked",
         "confirm": r"confirm(?:s|ed|ing)?",
         "finalize": r"finaliz(?:e|es|ed|ing|ation)",
         "submit": r"submi(?:t|ts|tted|tting|ssion)",

@@ -19,7 +19,7 @@ from app.engines.requirements.normalization import (
     RawRequirementGroups,
     normalize_extraction,
 )
-from app.engines.requirements.evidence import _content_tokens
+from app.engines.requirements.evidence import _content_tokens, expand_exclusion_evidence
 from app.engines.requirements.prompts import (
     SYSTEM_PROMPT,
     build_compatibility_user_prompt,
@@ -60,39 +60,37 @@ def _salvage_tentative_long_input(raw: dict, request_text: str, error: ContractV
         return None
     if not isinstance(error, ItemFailures):
         return None
-    targets = {item.evidence for _, item in error.failures if item.evidence}
-    indexes = {
-        int(exc.field_path.split(".")[-1])
-        for exc, _ in error.failures
-        if exc.field_path and exc.field_path.startswith("confirmed.")
-        and exc.field_path.split(".")[-1].isdigit()
+    # Normalization can split and append items, so its indexes do not address raw.
+    # Build a fresh transaction from verified items and every rejected item.
+    candidate = {
+        group: [item.model_dump(exclude={"id"}) for item in items]
+        for group, items in error.accepted.items()
     }
-    if not targets and not indexes:
-        return None
-    moved = []
-    remaining = []
-    for index, item in enumerate(raw.get("confirmed", [])):
-        if index in indexes or item.get("evidence") in targets:
-            item = dict(item)
-            evidence = item.get("evidence") or ""
-            if re.match(r"^\s*(?:do not include|don't include|exclude|out of scope|not include)\b", evidence, re.I):
-                item["kind"] = "exclusion"
-                item["text"] = evidence.rstrip(" .,")
-                item["reason"] = "The source explicitly excludes this scope."
-            else:
-                item["kind"] = "decision"
-                item["reason"] = "The source explicitly leaves this feature optional or conditional."
-            moved.append(item)
+    for failure, rejected in error.failures:
+        if not failure.field_path or not failure.field_path.startswith("confirmed."):
+            return None
+        item = rejected.model_dump(exclude={"id"})
+        evidence = item.get("evidence")
+        if not evidence or evidence not in request_text:
+            return None
+        rule = str(failure).lower()
+        if "positive confirmation conflicts" in rule:
+            evidence = expand_exclusion_evidence(request_text, evidence)
+            if not re.match(r"^\s*(?:do not include|don't include|exclude|out of scope|not include)\b", evidence, re.I):
+                return None
+            item.update(kind="exclusion", text=evidence.rstrip(" .,"), evidence=evidence,
+                        reason="The source explicitly excludes this scope.")
+            candidate["confirmed"].append(item)
+        elif "conditional or optional" in rule:
+            item.update(kind="decision", reason="The source leaves this feature unresolved.")
+            candidate["unclear"].append(item)
         else:
-            remaining.append(item)
-    if not moved:
-        return None
-    raw["confirmed"] = remaining
-    raw.setdefault("unclear", []).extend(moved)
+            return None
     try:
-        return normalize_extraction(raw, request_text)
+        return normalize_extraction(candidate, request_text)
     except ContractValidationError:
         return None
+
 
 
 def _schema_validation_feedback(error: ValidationError) -> str:
