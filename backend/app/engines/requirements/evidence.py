@@ -1031,10 +1031,14 @@ def _clause_conflicts_with_item(
             r"\b(?:in|from|for) (?:the )?(?:initial|first|second|final|next) "
             r"(?:release|phase|version|milestone)\b", clause_lower,
         )
-        if scope_boundary and not (
-            _content_tokens(clause_lower[:scope_boundary.start()]) & target_tokens
-        ):
-            return False
+        if scope_boundary:
+            before_scope = clause_lower[:scope_boundary.start()].rstrip()
+            if not (_content_tokens(before_scope) & target_tokens):
+                return False
+            # A shared actor before the milestone can pass the overlap check.
+            # Check which words are negated without counting the milestone itself.
+            if scope_boundary.end() == len(clause_lower):
+                clause = before_scope
     cued_tokens = {
         tok for tok in target_tokens
         if _has_local_cue(clause, {tok}, cue_pattern)
