@@ -648,9 +648,9 @@ def _question_text(
     if dimension.startswith("conflict:"):
         dates = list(dict.fromkeys(_DATE_PATTERN.findall(text)))
         if len(dates) >= 2:
-            if re.search(r"\\b(?:release|launch)\\b", lowered):
+            if re.search(r"\b(?:release|launch)\b", lowered):
                 topic = "release date"
-            elif re.search(r"\\b(?:delivery|deadline)\\b", lowered):
+            elif re.search(r"\b(?:delivery|deadline)\b", lowered):
                 topic = "delivery date"
             else:
                 topic = "date"
