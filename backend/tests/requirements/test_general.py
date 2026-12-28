@@ -228,3 +228,30 @@ def test_conditional_feature_questions_are_clear_and_actionable(source, expected
 
     assert len(questions) == 1
     assert questions[0].text == expected
+
+
+def test_conflicting_release_dates_get_a_specific_question():
+    source = (
+        "The initial release must be delivered by April 30, 2027. "
+        "However, our marketing team expects the complete platform to launch "
+        "by April 15, 2027. These dates have not been reconciled."
+    )
+    conflict = {
+        "category": "timeline",
+        "kind": "decision",
+        "text": "Conflict — " + source,
+        "evidence": source,
+        "reason": "The two release dates disagree.",
+    }
+    result = normalize_extraction(
+        {"confirmed": [], "unclear": [conflict], "missing": []},
+        source,
+    )
+
+    questions = generate_clarification_questions(result)
+
+    assert len(questions) == 1
+    assert questions[0].text == (
+        "Which release date should take precedence: "
+        "April 30, 2027 or April 15, 2027?"
+    )
