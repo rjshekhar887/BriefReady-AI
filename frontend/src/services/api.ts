@@ -251,6 +251,10 @@ function isProjectResult(value: unknown, answered = new Set<string>()): value is
 function getApiBaseUrl(): string {
   const configured = import.meta.env.VITE_API_BASE_URL?.trim();
   if (!configured) {
+    // Only the public site may default to production. Previews need an explicit API.
+    if (globalThis.location?.origin === "https://brief-ready-ai-eight.vercel.app") {
+      return "https://briefready-api-hkxg.onrender.com";
+    }
     throw new ApiError(
       "PROVIDER_NOT_CONFIGURED",
       "Frontend API configuration is missing. Set VITE_API_BASE_URL.",

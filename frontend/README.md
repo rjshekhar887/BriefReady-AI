@@ -46,6 +46,10 @@ npm run preview
 The production build is written to `dist/` and can be deployed to Vercel or an
 equivalent static host. Configure `VITE_API_BASE_URL` in the hosting provider
 and ensure the backend CORS origins include the deployed frontend URL.
+If the setting is missing or blank, only `https://brief-ready-ai-eight.vercel.app`
+defaults to `https://briefready-api-hkxg.onrender.com`. Staging, previews and
+local development still require an explicit API URL. A configured value always
+takes precedence.
 
 ## Behavior
 
