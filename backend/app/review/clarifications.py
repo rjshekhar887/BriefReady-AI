@@ -67,6 +67,58 @@ GENERIC = _content_tokens(
     "yes please initial first release version launch phase v1 mvp final finalized finalization confirmation tracking feature functionality requested based"
 )
 
+_PAYMENT_PROVIDER = re.compile(
+    r"\b(Stripe|PayPal|Razorpay|Adyen|Braintree|Square|Worldpay|"
+    r"Checkout\.com|Authorize\.net)\b",
+    re.IGNORECASE,
+)
+_PAYMENT_SCOPE = re.compile(
+    r"\b(?:online\s+)?payments?\b|\bpayment (?:gateway|provider|processor)\b",
+    re.IGNORECASE,
+)
+_PAYMENT_REQUIRED = re.compile(
+    r"\b(?:required|mandatory|must (?:include|support|use)|include(?:d)?|enabled?)\b",
+    re.IGNORECASE,
+)
+_PAYMENT_EXCLUDED = re.compile(
+    r"\b(?:exclude(?:d)?|omit(?:ted)?|not included|must not|do not include|disable(?:d)?)\b",
+    re.IGNORECASE,
+)
+
+
+def _payment_gateway_conflict(item: Requirement) -> str | None:
+    source = f"{item.text} {item.evidence or ''}"
+    providers = {match.group(0) for match in _PAYMENT_PROVIDER.finditer(source)}
+    if (
+        len(providers) != 1
+        or not _PAYMENT_SCOPE.search(source)
+        or not _PAYMENT_REQUIRED.search(source)
+        or not _PAYMENT_EXCLUDED.search(source)
+    ):
+        return None
+    return next(iter(providers))
+
+
+def _payment_gateway_answer(item: Requirement, value: str) -> str | None:
+    provider = _payment_gateway_conflict(item)
+    directive = feature_directive(value)
+    if not provider or not directive:
+        return None
+    negative, subject = directive
+    if not any(
+        match.group(0).casefold() == provider.casefold()
+        for match in _PAYMENT_PROVIDER.finditer(subject)
+    ):
+        return None
+    allowed = topic(provider) | {
+        "online", "payment", "payments", "gateway", "provider", "processor",
+        "processing", "transaction", "transactions",
+    }
+    terms = topic(subject)
+    if not terms or not terms <= allowed:
+        return None
+    return "exclusion" if negative else "decision"
+
 
 def feature_subject(text: str) -> str:
     """Remove status wording from model labels, never from evidence or client answers."""
@@ -193,6 +245,18 @@ def questions_for(base: AnalysisResult) -> list[Decision]:
             text = "Which hosting platform should we use?"
         elif re.search(r"\bhosting (?:responsibilit\w+|owner\w*)\b", item.text, re.IGNORECASE):
             text = "Who will provide and manage the hosting account?"
+        payment_provider = _payment_gateway_conflict(item)
+        if payment_provider:
+            source = f"{item.text} {item.evidence or ''}"
+            scope = (
+                "in the initial release"
+                if re.search(r"\b(?:initial|first) release\b", source, re.I)
+                else "at launch"
+            )
+            text = (
+                f"Should online payments through {payment_provider} be included {scope}, "
+                "or excluded?"
+            )
         if (
             item.category in {"scope", "functionality", "technical"}
             and not _is_conflict(item)
@@ -347,6 +411,9 @@ def concrete_date(value: str) -> bool:
 
 def classify(item: Requirement, question: Decision, value: str) -> Kind | None:
     """Accept only whole, concrete statements. A matching keyword alone is insufficient."""
+    payment_kind = _payment_gateway_answer(item, value)
+    if payment_kind:
+        return payment_kind
     dimension = _decision_dimension(item)
     if (_is_conflict(item) and "page" in question.text.lower()) or dimension == "scope.page_count":
         if re.fullmatch(r"(?:use |include |build )?[1-9]\d{0,3} pages?", value, re.IGNORECASE):

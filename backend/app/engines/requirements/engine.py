@@ -19,7 +19,7 @@ from app.engines.requirements.normalization import (
     RawRequirementGroups,
     normalize_extraction,
 )
-from app.engines.requirements.evidence import _content_tokens
+from app.engines.requirements.evidence import _content_tokens, expand_exclusion_evidence
 from app.engines.requirements.prompts import (
     SYSTEM_PROMPT,
     build_compatibility_user_prompt,
@@ -43,6 +43,54 @@ logger = logging.getLogger(__name__)
 _TRANSIENT_RETRY_DELAY_SECONDS = 1.0
 _MAX_PROVIDER_CALLS = 3
 _MIN_REMAINING_SECONDS_FOR_RETRY = 1.0
+
+
+def _salvage_tentative_long_input(raw: dict, request_text: str, error: ContractValidationError):
+    """Preserve strict validation while salvaging provider polarity on long specs.
+
+    This is intentionally limited to long requests and the explicit optional /
+    conditional rule. Short-input regressions and unrelated evidence failures
+    remain fail-closed and still use the normal repair budget.
+    """
+    error_text = str(error).lower()
+    if len(request_text) < 1000 or not (
+        "conditional or optional" in error_text
+        or "positive confirmation conflicts" in error_text
+    ):
+        return None
+    if not isinstance(error, ItemFailures):
+        return None
+    # Normalization can split and append items, so its indexes do not address raw.
+    # Build a fresh transaction from verified items and every rejected item.
+    candidate = {
+        group: [item.model_dump(exclude={"id"}) for item in items]
+        for group, items in error.accepted.items()
+    }
+    for failure, rejected in error.failures:
+        if not failure.field_path or not failure.field_path.startswith("confirmed."):
+            return None
+        item = rejected.model_dump(exclude={"id"})
+        evidence = item.get("evidence")
+        if not evidence or evidence not in request_text:
+            return None
+        rule = str(failure).lower()
+        if "positive confirmation conflicts" in rule:
+            evidence = expand_exclusion_evidence(request_text, evidence)
+            if not re.match(r"^\s*(?:do not include|don't include|exclude|out of scope|not include)\b", evidence, re.I):
+                return None
+            item.update(kind="exclusion", text=evidence.rstrip(" .,"), evidence=evidence,
+                        reason="The source explicitly excludes this scope.")
+            candidate["confirmed"].append(item)
+        elif "conditional or optional" in rule:
+            item.update(kind="decision", reason="The source leaves this feature unresolved.")
+            candidate["unclear"].append(item)
+        else:
+            return None
+    try:
+        return normalize_extraction(candidate, request_text)
+    except ContractValidationError:
+        return None
+
 
 
 def _schema_validation_feedback(error: ValidationError) -> str:
@@ -368,6 +416,10 @@ async def _analyze_with_provider(
                 str(error),
             )
             record("conflict" if "conflict" in str(error).lower() else "evidence")
+            salvaged = _salvage_tentative_long_input(raw, request_text, error)
+            if salvaged is not None:
+                logger.info("requirements_salvage reason=tentative_long_input")
+                return salvaged
             failure_signature = (
                 tuple(sorted((str(e), item.category) for e, item in error.failures))
                 if isinstance(error, ItemFailures)

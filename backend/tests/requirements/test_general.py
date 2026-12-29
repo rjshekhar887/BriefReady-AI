@@ -18,7 +18,7 @@ def raw(*confirmed):
 
 
 @pytest.mark.parametrize(
-    "line", [line for f in folder.glob("*.txt") for line in f.read_text().splitlines()]
+    "line", [line for f in folder.glob("*.txt") for line in f.read_text(encoding="utf-8").splitlines()]
 )
 def test_domains(line):
     _, *parts = line.split("|")
@@ -52,7 +52,7 @@ def test_domains(line):
 
 
 def test_food():
-    s = json.loads((folder / "food.json").read_text())["request_text"]
+    s = json.loads((folder / "food.json").read_text(encoding="utf-8"))["request_text"]
     parts = s.split("\n\n")
     d = raw(*(item(parts[i]) for i in (0, 1, 2, 3, 4, 9, 10, 11)), item(parts[12], "exclusion"))
     d["unclear"] = [item("Conflict — online payments", "decision", parts[6])] + [
@@ -200,3 +200,77 @@ def test_fallback_echoes_do_not_double_count_the_same_decision(reverse):
     assert {r.text for r in result.requirements.unclear} == {
         "the alert thresholds remain open", "Conflict — " + dispute
     }
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (
+            "Airport transfer booking may be added later if the remaining budget permits.",
+            "Should we include airport transfer booking if the remaining budget permits?",
+        ),
+        (
+            "Multilingual support requires management approval.",
+            "Will management approve multilingual support?",
+        ),
+    ],
+)
+def test_conditional_feature_questions_are_clear_and_actionable(source, expected):
+    result = normalize_extraction(
+        {
+            "confirmed": [],
+            "unclear": [item(source, "decision", source)],
+            "missing": [],
+        },
+        source,
+    )
+    questions = generate_clarification_questions(result)
+
+    assert len(questions) == 1
+    assert questions[0].text == expected
+
+
+def test_conflicting_release_dates_get_a_specific_question():
+    source = (
+        "The initial release must be delivered by April 30, 2027. "
+        "However, our marketing team expects the complete platform to launch "
+        "by April 15, 2027. These dates have not been reconciled."
+    )
+    conflict = {
+        "category": "timeline",
+        "kind": "decision",
+        "text": "Conflict — " + source,
+        "evidence": source,
+        "reason": "The two release dates disagree.",
+    }
+    result = normalize_extraction(
+        {"confirmed": [], "unclear": [conflict], "missing": []},
+        source,
+    )
+
+    questions = generate_clarification_questions(result)
+
+    assert len(questions) == 1
+    assert questions[0].text == (
+        "Which release date should take precedence: "
+        "April 30, 2027 or April 15, 2027?"
+    )
+
+
+def test_maintenance_budget_question_is_specific_and_grounded():
+    from app.engines.brief.questions import _question_text
+    from app.schemas.models import Requirement
+
+    source = "The maximum budget is ₹1,20,000. Post-launch maintenance responsibilities have not been decided."
+    requirement = Requirement(
+        id="REQ-021",
+        category="budget",
+        kind="decision",
+        text="Project budget for post-launch maintenance",
+        evidence=None,
+        reason="Maintenance budget is not specified.",
+    )
+
+    assert _question_text(requirement, [], source) == (
+        "Should post-launch maintenance costs be covered by the stated project budget or funded separately?"
+    )

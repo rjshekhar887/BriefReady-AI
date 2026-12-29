@@ -588,6 +588,54 @@ def _platform_name(confirmed: Iterable[Requirement]) -> str | None:
     return None
 
 
+def _lowercase_subject_initial(subject: str) -> str:
+    subject = re.sub(r"\s+", " ", subject).strip(" ,.;:!?")
+    if not subject:
+        return "the proposed feature"
+    # Keep initialisms such as AI and API capitalized when used mid-sentence.
+    if re.match(r"^[A-Z]{2,}(?:\b|-)", subject):
+        return subject
+    return subject[0].lower() + subject[1:]
+
+
+def _unresolved_feature_question(requirement_text: str) -> str | None:
+    text = requirement_text.strip().rstrip(" .?!")
+    optional = re.fullmatch(
+        r"(?P<subject>.+?)\s+(?:may|might|could)\s+be\s+"
+        r"(?:added|introduced|included)\s+later\s+if\s+"
+        r"(?P<condition>.+)",
+        text,
+        re.I,
+    )
+    if optional:
+        subject = _lowercase_subject_initial(optional["subject"])
+        condition = optional["condition"].strip().rstrip(" .?!")
+        return f"Should we include {subject} if {condition}?"
+
+    approval = re.fullmatch(
+        r"(?P<subject>.+?)\s+(?:requires?|needs?)\s+"
+        r"(?P<actor>management|the management|client|the client|"
+        r"project owner|product owner|administrator|admin)\s+approval"
+        r"(?:\s+(?:before|prior to)\s+(?P<when>[^.;!?]+))?",
+        text,
+        re.I,
+    )
+    if approval:
+        subject = _lowercase_subject_initial(approval["subject"])
+        actor = approval["actor"].casefold()
+        actor = {
+            "the management": "management",
+            "the client": "the client",
+            "administrator": "an administrator",
+            "admin": "an administrator",
+        }.get(actor, actor)
+        when = approval["when"]
+        timing = f" before {when.strip()}" if when else ""
+        return f"Will {actor} approve {subject}{timing}?"
+
+    return None
+
+
 def _question_text(
     requirement: Requirement,
     confirmed: Iterable[Requirement],
@@ -598,6 +646,15 @@ def _question_text(
     dimension = _decision_dimension(requirement)
 
     if dimension.startswith("conflict:"):
+        dates = list(dict.fromkeys(_DATE_PATTERN.findall(text)))
+        if len(dates) >= 2:
+            if re.search(r"\b(?:release|launch)\b", lowered):
+                topic = "release date"
+            elif re.search(r"\b(?:delivery|deadline)\b", lowered):
+                topic = "delivery date"
+            else:
+                topic = "date"
+            return f"Which {topic} should take precedence: {dates[0]} or {dates[1]}?"
         if "page" in lowered:
             counts = _page_counts(text)
             if len(counts) >= 2:
@@ -610,6 +667,11 @@ def _question_text(
             f"Which option should take precedence for "
             f"{requirement.text.rstrip(' .?')}?"
         )
+
+    if requirement.category == "functionality":
+        feature_question = _unresolved_feature_question(requirement.text)
+        if feature_question:
+            return feature_question
 
     if dimension == "scope.page_names":
         counts = _page_counts(text)
@@ -643,6 +705,8 @@ def _question_text(
     if dimension == "budget.payment_schedule":
         return "What payment schedule should be followed?"
     if dimension == "budget.amount":
+        if "maintenance" in lowered and re.search(r"\b(?:post-launch|after launch|ongoing)\b", lowered):
+            return "Should post-launch maintenance costs be covered by the stated project budget or funded separately?"
         return "What is the project budget?"
     if dimension == "deployment.account_ownership":
         platform = _platform_name(confirmed)

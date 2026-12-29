@@ -15,8 +15,8 @@ from app.engines.requirements.normalization import normalize_extraction
 from app.engines.requirements.provider import OpenAICompatibleProvider
 from app.schemas.models import ProjectResult
 
-LMS = json.loads((Path(__file__).parent / "fixtures/lms.json").read_text())["request_text"]
-HOTEL = (Path(__file__).parent / 'fixtures/hotel-production.txt').read_text().rstrip('\n')
+LMS = json.loads((Path(__file__).parent / "fixtures/lms.json").read_text(encoding="utf-8"))["request_text"]
+HOTEL = (Path(__file__).parent / 'fixtures/hotel-production.txt').read_text(encoding="utf-8").rstrip('\n')
 sections = LMS.split("\n\n")
 
 
@@ -125,7 +125,7 @@ def test_online_channel_exception_does_not_hide_a_payment_conflict():
 
 def test_invalid_reference_rejected():
     path = Path(__file__).resolve().parents[3] / "contracts/fixtures/project-result.json"
-    result = ProjectResult.model_validate_json(path.read_text())
+    result = ProjectResult.model_validate_json(path.read_text(encoding="utf-8"))
     result.deliverables[0].requirement_ids = ["REQ-999"]
     with pytest.raises(ContractValidationError, match="references"):
         validate_project(result, result.original_request)
