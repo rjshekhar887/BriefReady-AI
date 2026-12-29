@@ -22,6 +22,46 @@ it("coalesces repeated clicks and cancels outstanding work on unmount", async ()
 
 import { analyzeReview } from "../services/api";
 
+const productionOrigin = "https://brief-ready-ai-eight.vercel.app";
+
+it.each([undefined, "  "])("recovers the production API when the setting is %s", async (value) => {
+  vi.stubEnv("VITE_API_BASE_URL", value);
+  vi.stubGlobal("location", { origin: productionOrigin });
+  const send = vi.fn()
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ status: "ready" }) })
+    .mockRejectedValueOnce(new TypeError("offline"));
+  vi.stubGlobal("fetch", send);
+
+  await expect(analyzeReview("example")).rejects.toMatchObject({ code: "PROVIDER_UNAVAILABLE" });
+  expect(send.mock.calls.map(([url]) => url)).toEqual([
+    "https://briefready-api-hkxg.onrender.com/ready",
+    "https://briefready-api-hkxg.onrender.com/api/v2/analyze",
+  ]);
+});
+
+it.each([
+  "http://localhost:5173",
+  "https://brief-ready-preview.vercel.app",
+  "https://brief-ready-ai-eight.vercel.app.example.org",
+  "http://brief-ready-ai-eight.vercel.app",
+])("never defaults to the production API on %s", async (origin) => {
+  vi.stubEnv("VITE_API_BASE_URL", undefined);
+  vi.stubGlobal("location", { origin });
+  const send = vi.fn();
+  vi.stubGlobal("fetch", send);
+  await expect(analyzeReview("example")).rejects.toMatchObject({ code: "PROVIDER_NOT_CONFIGURED" });
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("prefers a configured endpoint even on the production origin", async () => {
+  vi.stubEnv("VITE_API_BASE_URL", " https://api.example.org/ ");
+  vi.stubGlobal("location", { origin: productionOrigin });
+  const send = vi.fn().mockRejectedValue(new TypeError("offline"));
+  vi.stubGlobal("fetch", send);
+  await expect(analyzeReview("example")).rejects.toMatchObject({ code: "PROVIDER_UNAVAILABLE" });
+  expect(send.mock.calls.map(([url]) => url)).toEqual(["https://api.example.org/api/v2/analyze"]);
+});
+
 it("waits for startup after a rejected preflight and sends one analysis", async () => {
   vi.useFakeTimers();
   try {
